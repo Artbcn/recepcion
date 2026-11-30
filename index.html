@@ -1667,7 +1667,7 @@ function mpChipsHtml(x, sel){
 function mantEstadoHab(hab){
   const t = (tasks || []).find(x => x.hab === hab);
   if (t && t.tipo === 'llegada' && t.esSalida) return 'Ventana salida\u2192llegada';
-  if (t && t.tipo === 'salida') return 'Se vac\u00eda';
+  if (t && t.tipo === 'salida') return 'Sale hoy';
   if ((guests || []).some(g => g.hab === hab)) return 'Ocupado';
   return 'Libre';
 }
@@ -1752,12 +1752,12 @@ function renderMantParte(){
   }).join('') : '<div class="none" style="display:block">Sin ventanas de turnover hoy.</div>';
 
   const gen = der.general.filter(x => !hid.has('general|'+x.hab) && !manHabsUI.has(x.hab));
-  html += H(`\ud83d\udee0\ufe0f General \u2014 aptos que se vac\u00edan <span style="color:var(--ink-soft)">(${gen.length})</span>`);
-  if (!gen.length) html += '<div class="none" style="display:block">No hay aptos vaci\u00e1ndose hoy.</div>';
+  html += H(`\ud83d\udee0\ufe0f Sale hoy <span style="color:var(--ink-soft)">(${gen.length})</span>`);
+  if (!gen.length) html += '<div class="none" style="display:block">Hoy no sale ning\u00fan apto.</div>';
   else html += gen.map(x => {
     const sel = genSel(mp, x);
     const chips = mpChipsHtml(x, sel);
-    return mpCardCompact('general', x, 'se vac\u00eda', mp, sel, chips);
+    return mpCardCompact('general', x, 'sale hoy', mp, sel, chips);
   }).join('');
 
   const libre = (der.libre || []).filter(x => !hid.has('libre|'+x.hab) && !manHabsUI.has(x.hab));
