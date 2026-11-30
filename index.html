@@ -1630,6 +1630,15 @@ function mantParteSnapshot(){
   const libre = (der.libre || []).filter(x => !hid.has('libre|'+x.hab) && !manHabs.has(x.hab))
     .map(x => ({ hab:x.hab, nota:(mp.notas[x.hab] || ''), tareas:mantDedupLabels(genSel(mp, x)), tareaIds:mantDedupLabels(genSel(mp, x)).map(l => mantTaskIdFor(l) || '') }))
     .filter(x => x.nota.trim() || x.tareas.length);
+  /* aptos "ya no vigentes en los informes" (sección orphan de la pestaña Diego): su nota y tareas también van al parte */
+  const knownSnap = new Set([...der.puntual.map(x=>x.hab), ...(der.general||[]).map(x=>x.hab), ...(der.libre||[]).map(x=>x.hab), ...manHabs]);
+  const orphanSnap = new Set();
+  Object.keys(mp.general||{}).forEach(h => { if (!knownSnap.has(h) && !hid.has('orphan|'+h) && (mp.general[h]||[]).length) orphanSnap.add(h); });
+  Object.keys(mp.notas||{}).forEach(h => { if (!knownSnap.has(h) && !hid.has('orphan|'+h) && (mp.notas[h]||'').trim()) orphanSnap.add(h); });
+  orphanSnap.forEach(h => {
+    const t = mantDedupLabels(mp.general[h] || []);
+    general.push({ hab:h, nota:(mp.notas[h] || ''), tareas:t, tareaIds:t.map(l => mantTaskIdFor(l) || '') });
+  });
   const extras = (mp.extras || []).slice();
   const man = mp.manual || { shared:[], porApto:{} };
   const compartidas = dailyMantTasks().concat(hid.has('shared|_general') ? [] : (man.shared || []));
