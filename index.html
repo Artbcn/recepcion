@@ -2057,7 +2057,7 @@ function renderPeriodPanel(cats, containerId){
     <span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#2c5db0;margin-right:4px;vertical-align:middle"></span>Libre (sin hu\u00e9sped ni movimiento hoy, todo el d\u00eda)</span>
     <span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#C0392B;margin-right:4px;vertical-align:middle"></span>Ocupado (no se muestra ac\u00e1)</span>
   </div>`;
-  for (const task of defs){
+  for (const task of defs.filter(t => !t.inactiva)){
     const win = periodCurrentWindow(task, today);
     html += `<div style="background:${task.inactiva?'#f3f1ea':'#fff'};border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;${task.inactiva?'opacity:.75':''}">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -2073,11 +2073,27 @@ function renderPeriodPanel(cats, containerId){
       ${task.scope==='apto' ? ultimaVezDetails(task) : ''}
     </div>`;
   }
+  /* las inactivas van minimizadas al final, en una lista plegable de una línea por tarea */
+  const inact = defs.filter(t => t.inactiva);
+  if (inact.length){
+    const abierto = !!(window.__inactAbiertas || {})[containerId];
+    html += `<details class="p-inact" data-container="${esc(containerId)}"${abierto?' open':''} style="margin-top:14px;background:#f3f1ea;border:1px solid var(--line);border-radius:12px;padding:10px 14px">
+      <summary style="cursor:pointer;font-weight:700;color:var(--ink-soft)">\u23f8 Tareas inactivas (${inact.length}) \u2014 toc\u00e1 para ver</summary>
+      ${inact.map(task => `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding:6px 0;margin-top:6px">
+        <input class="pe-label" data-id="${esc(task.id)}" data-container="${esc(containerId)}" value="${esc(task.label)}" style="font-weight:600;border:1px solid var(--line);border-radius:8px;padding:4px 8px;flex:1;min-width:160px;background:#faf8f3;color:var(--ink-soft)">
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink-soft);cursor:pointer;white-space:nowrap" title="Destild\u00e1 para volver a activarla"><input type="checkbox" class="pe-inactiva" data-id="${esc(task.id)}" checked> \u23f8 Inactiva</label>
+        <button class="p-del-task" data-id="${esc(task.id)}" data-container="${esc(containerId)}" style="border:none;background:transparent;color:#c0392b;cursor:pointer">\u2715</button>
+      </div>`).join('')}
+    </details>`;
+  }
   if (!defs.length) html += '<div class="none" style="display:block">Sin tareas todavía.</div>';
   html += periodArchivoHtml(cats);
   box.innerHTML = html;
   for (const task of defs) renderPeriodTracker(task);
   wirePeriodPanel(containerId);
+  box.querySelectorAll('details.p-inact').forEach(det => det.addEventListener('toggle', () => {
+    window.__inactAbiertas = window.__inactAbiertas || {}; window.__inactAbiertas[containerId] = det.open;
+  }));
 }
 /* apartamentos donde esta tarea periódica está pendiente HOY (ventana o se vacía), según los informes cargados */
 /* apartamentos con movimiento HOY (ventana o se vacía) relevantes para esta tarea, sin importar si ya está resuelta */
