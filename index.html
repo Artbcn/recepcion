@@ -2154,14 +2154,26 @@ function renderPeriodTracker(task){
     : '<span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:8px;background:#e3f4ea;color:#1E8C4E;margin-left:4px">VAC\u00cdO</span>';
   const isSelectedMant = (a) => { const o = mpState(); return !!(o.general && o.general[a] && o.general[a].some(t => mantSameTask(t, task.label))); };
   const isSelected = (a) => task.cat === 'limpieza' ? isFondoSelected(task.id, a) : isSelectedMant(a);
+  /* última vez que se hizo esta tarea en el apto (aunque sea de un período anterior), para no repetirla */
+  const ultimaTag = (a) => {
+    const d = String(est[a] || '').trim();
+    if (!d) return ' <span style="font-weight:600;color:#9b9484">\u00b7 nunca registrada</span>';
+    const iso = ctlIsISO(d.slice(0,10));
+    const txt = iso ? d.slice(0,10).split('-').reverse().join('/') : d;
+    const hoy = toISO(tareasDate());
+    const esteMes = iso && d.slice(0,7) === hoy.slice(0,7);
+    return esteMes
+      ? ` <span style="font-weight:800;color:#c0392b">\u00b7 \u26a0\ufe0f ya hecha este mes (${esc(txt)})</span>`
+      : ` <span style="font-weight:600;color:#5d6b7a">\u00b7 \u00faltima: ${esc(txt)}</span>`;
+  };
   const chips = targets.map(({hab:a, tipo}) => {
     const done = periodIsDone(task, win, a);   /* esto ya solo se activa cuando Diego/ella lo marcaron hecho de verdad */
     const d = est[a];
     if (done) return `<span class="p-apto-undo-wrap" style="display:inline-flex;align-items:center;border:1px solid #bfe6cd;background:#e7f5ec;color:#128a4a;border-radius:10px;padding:7px 6px 7px 12px;margin:3px;font-size:13px;font-weight:700">\u2713 ${esc(a)}${tipoTag(tipo)}${d?' \u00b7 '+esc(d.split('-').reverse().join('/')):''} (hecho)<button class="p-apto-undo" data-id="${esc(task.id)}" data-target="${esc(a)}" title="Deshacer, no estaba hecha" style="border:none;background:transparent;color:#8a2a1e;cursor:pointer;font-weight:800;margin-left:6px">\u21bb</button></span>`;
     if (isSelected(a)){
-      return `<button class="p-apto-chip p-apto-remove" data-id="${esc(task.id)}" data-target="${esc(a)}" style="border:1px solid #bfe6cd;background:#e7f5ec;color:#128a4a;border-radius:10px;padding:7px 12px;margin:3px;font-size:13px;font-weight:700;cursor:pointer">\u2713 ${esc(a)}${tipoTag(tipo)} \u00b7 en el parte (toc\u00e1 para sacar)</button>`;
+      return `<button class="p-apto-chip p-apto-remove" data-id="${esc(task.id)}" data-target="${esc(a)}" style="border:1px solid #bfe6cd;background:#e7f5ec;color:#128a4a;border-radius:10px;padding:7px 12px;margin:3px;font-size:13px;font-weight:700;cursor:pointer">\u2713 ${esc(a)}${tipoTag(tipo)} \u00b7 en el parte (toc\u00e1 para sacar)${ultimaTag(a)}</button>`;
     }
-    return `<button class="p-apto-chip" data-id="${esc(task.id)}" data-target="${esc(a)}" style="border:1px solid #e4dfd4;background:#f4f1ea;color:#8a7f66;border-radius:10px;padding:7px 12px;margin:3px;font-size:13px;font-weight:700;cursor:pointer">${esc(a)}${tipoTag(tipo)} \u00b7 poner en el parte${mantPendTag(task.cat === 'mantenimiento' ? task.id : null, a) ? ' <span style="color:#8a5a10">\u00b7 pendiente del ' + mantPendTag(task.id, a) + '</span>' : ''}</button>`;
+    return `<button class="p-apto-chip" data-id="${esc(task.id)}" data-target="${esc(a)}" style="border:1px solid #e4dfd4;background:#f4f1ea;color:#8a7f66;border-radius:10px;padding:7px 12px;margin:3px;font-size:13px;font-weight:700;cursor:pointer">${esc(a)}${tipoTag(tipo)} \u00b7 poner en el parte${ultimaTag(a)}${mantPendTag(task.cat === 'mantenimiento' ? task.id : null, a) ? ' <span style="color:#8a5a10">\u00b7 pendiente del ' + mantPendTag(task.id, a) + '</span>' : ''}</button>`;
   }).join('');
   const pendN = targets.length - targets.filter(({hab:a}) => periodIsDone(task, win, a) || isSelected(a)).length;
   box.innerHTML = `<div style="font-size:12px;color:var(--ink-soft);margin-bottom:4px">${pendN} sin agregar de ${targets.length} apto${targets.length===1?'':'s'} disponible${targets.length===1?'':'s'} hoy (con movimiento o libre):</div><div style="display:flex;flex-wrap:wrap">${chips}</div>`;
