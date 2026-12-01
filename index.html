@@ -2496,33 +2496,38 @@ function importarControlExcel(file){
     try{
       if (typeof XLSX === 'undefined') throw new Error('la librería de Excel no cargó (revisá tu conexión)');
       const wb = XLSX.read(new Uint8Array(rd.result), { type: 'array' });
-      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
-      if (!rows.length) throw new Error('el Excel está vacío');
+      const hojas = wb.SheetNames.map(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' })).filter(r => r.length);
+      if (!hojas.length) throw new Error('el Excel está vacío');
       const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
       const aptTasks = periodDefs().filter(t => t.scope === 'apto');
-      const head = rows[0];
-      const cols = {}; const sinMatch = [];
-      for (let c = 1; c < head.length; c++){
-        const lab = norm(String(head[c]).replace(/\s*\((limpieza|mantenimiento)\)\s*$/i, ''));
-        if (!lab) continue;
-        const t = aptTasks.find(x => norm(x.label) === lab);
-        if (t) cols[c] = t; else sinMatch.push(String(head[c]));
-      }
       const aISO = v => {
         if (typeof v === 'number' && v > 20000 && v < 90000){ const d = new Date(Math.round((v - 25569) * 86400000)); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`; }
         return ctlParse(v);
       };
       const est = JSON.parse(JSON.stringify(periodEstado()));
       let cambios = 0, nuevas = 0, iguales = 0, aptsOmitidos = 0;
-      for (let r = 1; r < rows.length; r++){
-        const apt = String(rows[r][0] || '').trim();
-        if (!/^\d{3}$/.test(apt)){ if (apt) aptsOmitidos++; continue; }
-        for (const c of Object.keys(cols)){
-          const v = aISO(rows[r][c]); if (!v) continue;   /* celda vacía: no borra nada */
-          const id = cols[c].id; est[id] = est[id] || {};
-          if (est[id][apt] === v){ iguales++; continue; }
-          if (est[id][apt] === undefined) nuevas++; else cambios++;
-          est[id][apt] = v;
+      const sinMatch = [];
+      for (const rows of hojas){
+        let hIdx = rows.findIndex(r => /^(apartamento|apto)$/.test(norm(r && r[0])));
+        if (hIdx < 0) hIdx = 0;
+        const head = rows[hIdx];
+        const cols = {};
+        for (let c = 1; c < head.length; c++){
+          const lab = norm(String(head[c]).replace(/\s*\((limpieza|mantenimiento)\)\s*$/i, ''));
+          if (!lab) continue;
+          const t = aptTasks.find(x => norm(x.label) === lab);
+          if (t) cols[c] = t; else if (!sinMatch.includes(String(head[c]))) sinMatch.push(String(head[c]));
+        }
+        for (let r = hIdx + 1; r < rows.length; r++){
+          const apt = String(rows[r][0] || '').trim();
+          if (!/^\d{3}$/.test(apt)){ if (apt && !/^registrados$/i.test(apt)) aptsOmitidos++; continue; }
+          for (const c of Object.keys(cols)){
+            const v = aISO(rows[r][c]); if (!v) continue;   /* celda vacía: no borra nada */
+            const id = cols[c].id; est[id] = est[id] || {};
+            if (est[id][apt] === v){ iguales++; continue; }
+            if (est[id][apt] === undefined) nuevas++; else cambios++;
+            est[id][apt] = v;
+          }
         }
       }
       if (!cambios && !nuevas){ alert('No hay cambios: todo lo que trae el Excel ya está en el registro.' + (sinMatch.length ? '\n\nColumnas que no reconocí: ' + sinMatch.join(', ') : '')); return; }
@@ -2536,24 +2541,148 @@ function importarControlExcel(file){
   };
   rd.readAsArrayBuffer(file);
 }
-function exportControlExcel(){
+/* carga ExcelJS solo cuando hace falta (permite colores, bordes y formato en el Excel) */
+function cargarExcelJS(){
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  return new Promise((ok, ko) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
+    sc.onload = () => window.ExcelJS ? ok(window.ExcelJS) : ko(new Error('no cargó la librería de Excel'));
+    sc.onerror = () => ko(new Error('no pude descargar la librería de Excel (revisá tu conexión)'));
+    document.head.appendChild(sc);
+  });
+}
+/* Excel lindo: título, franja limpieza/mantenimiento, fechas reales, colores por antigüedad, plantas separadas.
+   Sigue siendo importable con "Importar Excel actualizado" (la fila de encabezados empieza con "Apartamento"). */
+async function exportControlExcel(){
   try{
-    const aptTasks = periodDefs().filter(t => t.scope === 'apto');
+    const ExcelJS = await cargarExcelJS();
+    const defs = periodDefs().filter(t => t.scope === 'apto');
     const apts = controlApartments();
-    const header = ['Apartamento'].concat(aptTasks.map(t => t.label + ' (' + (t.cat==='limpieza'?'limpieza':'mantenimiento') + ')'));
-    const aoa = [header];
-    for (const apt of apts){
-      const row = [apt];
-      for (const t of aptTasks){
-        const d = periodEstado()[t.id] && periodEstado()[t.id][apt];
-        row.push(d || '');
+    const est = periodEstado();
+    const hoy = new Date(); hoy.setHours(0,0,0,0);
+    const C = { tinta:'FF1F2A37', blanco:'FFFFFFFF', limp:'FF2C7A7B', mant:'FFB7791F', limpSoft:'FFE6F2F2', mantSoft:'FFFBF1E0',
+      verde:'FFC6EFCE', verdeT:'FF0B6B33', ambar:'FFFFEB9C', ambarT:'FF7A5A00', rojo:'FFFFC7CE', rojoT:'FF9C0006',
+      azul:'FFDCE8FA', azulT:'FF2C5DB0', vacio:'FFF4F2EE', linea:'FFD9D4C7', plantaLinea:'FF8C8676' };
+    const fill = argb => ({ type:'pattern', pattern:'solid', fgColor:{ argb } });
+    const fino = { style:'thin', color:{ argb:C.linea } };
+
+    const wb = new ExcelJS.Workbook(); wb.creator = 'ART Recepción';
+    const hoja = (nombre, aptTasks) => {
+      const nCols = aptTasks.length + 1;
+      const ws = wb.addWorksheet(nombre, { views:[{ state:'frozen', xSplit:1, ySplit:4 }],
+        pageSetup:{ orientation:'landscape', fitToPage:true, fitToWidth:1, fitToHeight:0, paperSize:9 } });
+
+      /* fila 1: título · fila 2: leyenda */
+      ws.mergeCells(1, 1, 1, nCols);
+      const tit = ws.getCell(1, 1);
+      tit.value = `${nombre} · última vez por apartamento · ${pad(hoy.getDate())}/${pad(hoy.getMonth()+1)}/${hoy.getFullYear()}`;
+      tit.font = { bold:true, size:14, color:{ argb:C.blanco } }; tit.fill = fill(C.tinta);
+      tit.alignment = { vertical:'middle', indent:1 }; ws.getRow(1).height = 28;
+      ws.mergeCells(2, 1, 2, nCols);
+      const ley = ws.getCell(2, 1);
+      ley.value = { richText:[
+        { text:'Colores:   ', font:{ bold:true, size:9, color:{ argb:C.tinta } } },
+        { text:' ■ hasta 3 meses ', font:{ size:9, color:{ argb:C.verdeT } } },
+        { text:'  ■ 3 a 6 meses ', font:{ size:9, color:{ argb:'FFB08900' } } },
+        { text:'  ■ más de 6 meses ', font:{ size:9, color:{ argb:C.rojoT } } },
+        { text:'  ■ nota de texto ', font:{ size:9, color:{ argb:C.azulT } } },
+        { text:'  □ nunca registrado', font:{ size:9, color:{ argb:'FF9A9384' } } } ] };
+      ley.alignment = { vertical:'middle', indent:1, wrapText:true }; ws.getRow(2).height = nCols < 6 ? 44 : 18;
+
+      /* fila 3: franja de categoría · fila 4: encabezados (los usa el importador) */
+      const r3 = ws.getRow(3), r4 = ws.getRow(4);
+      r3.height = 18; r4.height = 48;
+      const grupos = [];
+      aptTasks.forEach((t, i) => { const cat = t.cat === 'limpieza' ? 'limpieza' : 'mantenimiento';
+        const g = grupos[grupos.length-1]; if (g && g.cat === cat) g.hasta = i + 2; else grupos.push({ cat, desde:i + 2, hasta:i + 2 }); });
+      ws.getCell(3, 1).fill = fill(C.tinta);
+      for (const g of grupos){
+        if (g.hasta > g.desde) ws.mergeCells(3, g.desde, 3, g.hasta);
+        const c = ws.getCell(3, g.desde);
+        c.value = g.cat === 'limpieza' ? 'LIMPIEZA' : 'MANTENIMIENTO';
+        c.font = { bold:true, size:10, color:{ argb:C.blanco } };
+        c.fill = fill(g.cat === 'limpieza' ? C.limp : C.mant);
+        c.alignment = { horizontal:'center', vertical:'middle' };
       }
-      aoa.push(row);
-    }
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Control');
-    const d = new Date();
-    XLSX.writeFile(wb, `Control_Limpieza_Mantenimiento_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.xlsx`);
+      const h0 = r4.getCell(1); h0.value = 'Apartamento';
+      aptTasks.forEach((t, i) => {
+        const c = r4.getCell(i + 2), lim = t.cat === 'limpieza';
+        c.value = t.label;
+        c.fill = fill(lim ? C.limpSoft : C.mantSoft);
+        c.font = { bold:true, size:10, color:{ argb:C.tinta } };
+      });
+      h0.fill = fill(C.tinta); h0.font = { bold:true, size:10, color:{ argb:C.blanco } };
+      for (let c = 1; c <= nCols; c++){
+        const cell = r4.getCell(c);
+        cell.alignment = { horizontal:'center', vertical:'middle', wrapText:true };
+        cell.border = { bottom:{ style:'medium', color:{ argb:C.tinta } }, left:fino, right:fino };
+      }
+
+      /* datos */
+      const cuenta = aptTasks.map(() => ({ hechos:0, vencidos:0 }));
+      let plantaAnt = null;
+      apts.forEach((apt, k) => {
+        const row = ws.getRow(5 + k);
+        row.height = 20;
+        const planta = String(apt).charAt(0);
+        const nuevaPlanta = plantaAnt !== null && planta !== plantaAnt; plantaAnt = planta;
+        const ca = row.getCell(1);
+        ca.value = String(apt);
+        ca.font = { bold:true, size:12, color:{ argb:C.tinta } };
+        ca.alignment = { horizontal:'center', vertical:'middle' };
+        ca.fill = fill('FFEDEAE3');
+        aptTasks.forEach((t, i) => {
+          const v = est[t.id] && est[t.id][apt];
+          const c = row.getCell(i + 2);
+          c.alignment = { horizontal:'center', vertical:'middle' };
+          if (!v){ c.fill = fill(C.vacio); return; }
+          if (ctlIsISO(v)){
+            const [y, m, d] = v.split('-').map(Number);
+            c.value = new Date(Date.UTC(y, m - 1, d)); c.numFmt = 'dd/mm/yyyy';
+            const dias = Math.round((hoy - new Date(y, m - 1, d)) / 86400000);
+            cuenta[i].hechos++;
+            if (dias <= 92){ c.fill = fill(C.verde); c.font = { bold:true, color:{ argb:C.verdeT } }; }
+            else if (dias <= 183){ c.fill = fill(C.ambar); c.font = { bold:true, color:{ argb:C.ambarT } }; }
+            else { c.fill = fill(C.rojo); c.font = { bold:true, color:{ argb:C.rojoT } }; cuenta[i].vencidos++; }
+          } else {
+            c.value = String(v); c.fill = fill(C.azul); c.font = { italic:true, color:{ argb:C.azulT } };
+            cuenta[i].hechos++;
+          }
+        });
+        for (let c = 1; c <= nCols; c++){
+          row.getCell(c).border = { top: nuevaPlanta ? { style:'medium', color:{ argb:C.plantaLinea } } : fino,
+            bottom:fino, left:fino, right:fino };
+        }
+      });
+
+      /* fila final: cuántos aptos tienen registro */
+      const rt = ws.getRow(5 + apts.length + 1);
+      rt.getCell(1).value = 'Registrados';
+      aptTasks.forEach((t, i) => { rt.getCell(i + 2).value = `${cuenta[i].hechos} / ${apts.length}`; });
+      for (let c = 1; c <= nCols; c++){
+        const cell = rt.getCell(c);
+        cell.font = { bold:true, size:10, color:{ argb:C.tinta } };
+        cell.alignment = { horizontal:'center', vertical:'middle' };
+        cell.border = { top:{ style:'medium', color:{ argb:C.tinta } } };
+        cell.fill = fill('FFEDEAE3');
+      }
+
+      ws.getColumn(1).width = 14;
+      aptTasks.forEach((t, i) => { ws.getColumn(i + 2).width = Math.max(13, Math.min(22, Math.ceil(t.label.length * 0.75))); });
+    };
+    const limp = defs.filter(t => t.cat === 'limpieza'), mant = defs.filter(t => t.cat !== 'limpieza');
+    if (limp.length) hoja('Limpieza', limp);
+    if (mant.length) hoja('Mantenimiento', mant);
+    if (!limp.length && !mant.length) throw new Error('no hay tareas por apartamento');
+
+    const buf = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `Control_Limpieza_Mantenimiento_${hoy.getFullYear()}-${pad(hoy.getMonth()+1)}-${pad(hoy.getDate())}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }catch(e){ showError('No pude exportar: ' + e.message); }
 }
 function addPeriodTaskToParte(taskId){
