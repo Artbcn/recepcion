@@ -2456,13 +2456,24 @@ function controlApartments(){
 }
 /* celda del control: acepta fecha (se guarda ISO) o texto libre (ej: "gris") */
 function ctlIsISO(v){ return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')); }
+/* fecha que existe de verdad (evita 32/09, 30/02, etc.) */
+function ctlFechaReal(y, m, d){ const f = new Date(y, m - 1, d); return f.getFullYear() === y && f.getMonth() === m - 1 && f.getDate() === d; }
+function ctlIsoValida(v){ const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return !!m && ctlFechaReal(+m[1], +m[2], +m[3]); }
+/* texto con forma de fecha pero que no existe (ej. 32/09/2026 o 2026-09-32) */
+function ctlFechaImposible(raw){
+  const s = String(raw || '').trim();
+  if (ctlIsISO(s)) return !ctlIsoValida(s);
+  const m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2}|\d{4})$/);
+  if (!m) return false; let y = +m[3]; if (y < 100) y += 2000;
+  return !ctlFechaReal(y, +m[2], +m[1]);
+}
 function ctlShow(v){ const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : String(v || ''); }
 function ctlParse(raw){
   const s = String(raw || '').trim(); if (!s) return '';
-  if (ctlIsISO(s)) return s;
+  if (ctlIsISO(s)){ if (ctlIsoValida(s)) return s; const [y, mo, d] = s.split('-'); return `${d}/${mo}/${y}`; }   /* fecha imposible: queda como texto, no como fecha */
   const m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2}|\d{4})$/);
   if (m){ let y = +m[3]; if (y < 100) y += 2000; const d = +m[1], mo = +m[2];
-    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return `${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`; }
+    if (mo >= 1 && mo <= 12 && ctlFechaReal(y, mo, d)) return `${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`; }
   return s;
 }
 function renderControlTableHtml(){
@@ -2481,7 +2492,7 @@ function renderControlTableHtml(){
     html += `<tr><td style="padding:6px 8px;border-bottom:1px solid var(--line);font-weight:700;font-family:'IBM Plex Mono',monospace;position:sticky;left:0;background:#fff">${esc(apt)}</td>`;
     for (const t of aptTasks){
       const d = periodEstado()[t.id] && periodEstado()[t.id][apt];
-      html += `<td style="text-align:center;padding:2px 4px;border-bottom:1px solid var(--line);white-space:nowrap"><input type="text" class="ctlDate" data-task="${esc(t.id)}" data-apt="${esc(apt)}" value="${esc(ctlShow(d))}" placeholder="dd/mm/aaaa o texto" title="Escrib\u00ed una fecha (dd/mm/aaaa) o un texto (ej: gris)" style="border:1px solid transparent;border-radius:6px;background:transparent;font:inherit;font-size:12px;padding:3px 2px;width:104px;text-align:center;${d?(ctlIsISO(d)?'color:#128a4a;':'color:#2c5db0;')+'font-weight:700':'color:#c9c1af'}"><input type="date" class="ctlPick" data-task="${esc(t.id)}" data-apt="${esc(apt)}" value="${ctlIsISO(d)?esc(d):''}" tabindex="-1" title="Elegir fecha del calendario" style="width:22px;border:0;background:transparent;padding:0;cursor:pointer;opacity:.7"></td>`;
+      html += `<td style="text-align:center;padding:2px 4px;border-bottom:1px solid var(--line);white-space:nowrap"><input type="text" class="ctlDate" data-task="${esc(t.id)}" data-apt="${esc(apt)}" value="${esc(ctlShow(d))}" placeholder="dd/mm/aaaa o texto" title="Escrib\u00ed una fecha (dd/mm/aaaa) o un texto (ej: gris)" style="border:1px solid transparent;border-radius:6px;background:transparent;font:inherit;font-size:12px;padding:3px 2px;width:104px;text-align:center;${d?(ctlIsISO(d)&&!ctlIsoValida(d)?'color:#c0262d;background:#ffe3e3;':ctlIsISO(d)?'color:#128a4a;':'color:#2c5db0;')+'font-weight:700':'color:#c9c1af'}"><input type="date" class="ctlPick" data-task="${esc(t.id)}" data-apt="${esc(apt)}" value="${ctlIsISO(d)?esc(d):''}" tabindex="-1" title="Elegir fecha del calendario" style="width:22px;border:0;background:transparent;padding:0;cursor:pointer;opacity:.7"></td>`;
     }
     html += '</tr>';
   }
@@ -2506,7 +2517,7 @@ function importarControlExcel(file){
       };
       const est = JSON.parse(JSON.stringify(periodEstado()));
       let cambios = 0, nuevas = 0, iguales = 0, aptsOmitidos = 0;
-      const sinMatch = [];
+      const sinMatch = [], malas = [];
       for (const rows of hojas){
         let hIdx = rows.findIndex(r => /^(apartamento|apto)$/.test(norm(r && r[0])));
         if (hIdx < 0) hIdx = 0;
@@ -2522,6 +2533,8 @@ function importarControlExcel(file){
           const apt = String(rows[r][0] || '').trim();
           if (!/^\d{3}$/.test(apt)){ if (apt && !/^registrados$/i.test(apt)) aptsOmitidos++; continue; }
           for (const c of Object.keys(cols)){
+            if (typeof rows[r][c] === 'string' && /^fecha mal/i.test(rows[r][c].trim())) continue;   /* aviso del export, no es un dato */
+            if (typeof rows[r][c] === 'string' && ctlFechaImposible(rows[r][c])){ malas.push(`${apt} · ${cols[c].label}: ${rows[r][c]}`); continue; }
             const v = aISO(rows[r][c]); if (!v) continue;   /* celda vacía: no borra nada */
             const id = cols[c].id; est[id] = est[id] || {};
             if (est[id][apt] === v){ iguales++; continue; }
@@ -2530,8 +2543,8 @@ function importarControlExcel(file){
           }
         }
       }
-      if (!cambios && !nuevas){ alert('No hay cambios: todo lo que trae el Excel ya está en el registro.' + (sinMatch.length ? '\n\nColumnas que no reconocí: ' + sinMatch.join(', ') : '')); return; }
-      const msg = `Voy a actualizar el registro con el Excel:\n\n• ${nuevas} fechas nuevas\n• ${cambios} fechas modificadas\n• ${iguales} sin cambios\n(las celdas vacías del Excel NO borran nada)` + (sinMatch.length ? `\n\nColumnas que no reconocí y se ignoran: ${sinMatch.join(', ')}` : '') + '\n\n¿Aplicar?';
+      if (!cambios && !nuevas){ alert('No hay cambios: todo lo que trae el Excel ya está en el registro.' + (malas.length ? `\n\n⚠ ${malas.length} fechas que no existen y no se cargaron:\n${malas.slice(0, 8).join('\n')}` : '') + (sinMatch.length ? '\n\nColumnas que no reconocí: ' + sinMatch.join(', ') : '')); return; }
+      const msg = `Voy a actualizar el registro con el Excel:\n\n• ${nuevas} fechas nuevas\n• ${cambios} fechas modificadas\n• ${iguales} sin cambios\n(las celdas vacías del Excel NO borran nada)` + (sinMatch.length ? `\n\nColumnas que no reconocí y se ignoran: ${sinMatch.join(', ')}` : '') + (malas.length ? `\n\n⚠ ${malas.length} fechas que no existen y NO se cargan (revisalas en el Excel):\n${malas.slice(0, 8).join('\n')}${malas.length > 8 ? '\n…' : ''}` : '') + '\n\n¿Aplicar?';
       if (!confirm(msg)) return;
       try{ localStorage.setItem('bk-control-pre-import-' + toISO(new Date()), localStorage.getItem('art-period-estado') || '{}'); }catch(e){}
       savePeriodEstado(est);
@@ -2637,6 +2650,10 @@ async function exportControlExcel(){
           const c = row.getCell(i + 2);
           c.alignment = { horizontal:'center', vertical:'middle' };
           if (!v){ c.fill = fill(C.vacio); return; }
+          if (ctlIsISO(v) && !ctlIsoValida(v)){
+            c.value = 'FECHA MAL: ' + ctlShow(v); c.fill = fill(C.rojo); c.font = { bold:true, italic:true, color:{ argb:C.rojoT } };
+            return;
+          }
           if (ctlIsISO(v)){
             const [y, m, d] = v.split('-').map(Number);
             c.value = new Date(Date.UTC(y, m - 1, d)); c.numFmt = 'dd/mm/yyyy';
