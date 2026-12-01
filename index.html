@@ -2814,9 +2814,28 @@ async function handleFiles(fileList, hint){
       showError(`No pude leer "${f.name}". ¿Es un .xlsx válido? (${e.message})`);
     }
   }
-  if (arrivalRows || departureRows) buildTasks();
+  if (arrivalRows || departureRows){ rescatarFilasDeTareas(); buildTasks(); }
   if (guests.length){ renderCal(); renderHoy(); }
   saveState();
+}
+/* Al recargar la página o cambiar de Día base, los Excel originales ya no están en memoria: solo queda
+   el parte armado (tasks). Si ahora cargás UNO solo de los informes, el otro estaba vacío y buildTasks
+   borraba sus llegadas/salidas. Acá reconstruimos el informe que NO cargaste a partir del parte actual,
+   así se mantiene tal cual y solo cambia lo del informe nuevo. */
+function rescatarFilasDeTareas(){
+  if (!tasks.length) return;
+  const base = t => ({ huesped:t.huesped || '', hab:t.hab, llegada:t.llegada || null, salida:t.salida || null,
+                       ac:t.ac ?? '', ju:t.ju ?? '', ni:t.ni ?? '', ini:t.ini ?? '' });
+  const target = addDays(refDate(), 1);
+  if (!arrivalRows){
+    const arr = tasks.filter(t => t.tipo === 'llegada').map(base);
+    if (arr.length) arrivalRows = arr;
+  }
+  if (!departureRows){
+    const dep = tasks.filter(t => t.tipo === 'salida' || t.esSalida).map(t =>
+      t.tipo === 'salida' ? base(t) : { huesped:'', hab:t.hab, llegada:null, salida:target, ac:'', ju:'', ni:'', ini:'' });
+    if (dep.length) departureRows = dep;
+  }
 }
 function setChip(id, txt){
   const c = $(id);
