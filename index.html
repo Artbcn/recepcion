@@ -2931,8 +2931,21 @@ function extractGuestsCL(ws){
   return out;
 }
 
+/* Fecha que traen los listados: la más repetida entre las llegadas (Arrival) y las salidas (Departure).
+   Así el parte sale del día que dicen los propios archivos, no del Día base que haya quedado puesto. */
+function fechaDeListados(arr, dep){
+  const cnt = new Map();
+  const sumar = d => { if (d instanceof Date && !isNaN(d)){ const k = toISO(d); cnt.set(k, (cnt.get(k) || 0) + 1); } };
+  (arr || []).forEach(r => sumar(r.llegada));
+  (dep || []).forEach(r => sumar(r.salida));
+  let best = null, n = 0;
+  for (const [k, c] of cnt) if (c > n){ best = k; n = c; }
+  return best;
+}
 async function handleFiles(fileList, hint){
   hideError();
+  /* primero leemos todo sin tocar nada, para saber de qué día son los listados */
+  const nuevos = { arr: null, dep: null, inh: null };
   for (const f of fileList){
     try{
       const wb = XLSX.read(await f.arrayBuffer(), {cellDates:true});
@@ -2946,20 +2959,35 @@ async function handleFiles(fileList, hint){
       if (type === 'arrival'){
         const rows = extractRowsTP(ws);
         if (!rows){ showError(`No encontré la fila de encabezados en "${f.name}".`); continue; }
-        arrivalRows = rows; setChip('chip-arr', f.name);
+        nuevos.arr = { rows, name: f.name };
       } else if (type === 'departure'){
         const rows = extractRowsTP(ws);
         if (!rows){ showError(`No encontré la fila de encabezados en "${f.name}".`); continue; }
-        departureRows = rows; setChip('chip-dep', f.name);
+        nuevos.dep = { rows, name: f.name };
       } else {
         const g = extractGuestsCL(ws);
         if (!g){ showError(`No encontré la fila de encabezados en "${f.name}".`); continue; }
-        guests = g; setChip('chip-inh', f.name);
+        nuevos.inh = { rows: g, name: f.name };
       }
     }catch(e){
       showError(`No pude leer "${f.name}". ¿Es un .xlsx válido? (${e.message})`);
     }
   }
+  /* si Llegadas/Salidas son de otro día que el parte actual (Día base + 1), movemos el Día base solo
+     al día anterior al de los listados. El cambio de base guarda lo del día viejo tal como estaba. */
+  const fechaList = fechaDeListados(nuevos.arr && nuevos.arr.rows, nuevos.dep && nuevos.dep.rows);
+  if (fechaList && fechaList !== toISO(addDays(refDate(), 1))){
+    const antes = fmtShort(addDays(refDate(), 1));
+    $('refDate').value = toISO(addDays(fromISO(fechaList), -1));
+    $('refDate').dispatchEvent(new Event('change'));
+    const box = $('restored');
+    box.textContent = `Los listados son del ${fmtShort(fromISO(fechaList))} (no del ${antes}): moví el Día base solo al ${fmtShort(addDays(fromISO(fechaList), -1))} para armar ese parte.`;
+    box.style.background = '#e3f4ea'; box.style.borderColor = '#9fd3b4'; box.style.color = '#1d6b3f';
+    box.style.display = 'block';
+  }
+  if (nuevos.arr){ arrivalRows = nuevos.arr.rows; setChip('chip-arr', nuevos.arr.name); }
+  if (nuevos.dep){ departureRows = nuevos.dep.rows; setChip('chip-dep', nuevos.dep.name); }
+  if (nuevos.inh){ guests = nuevos.inh.rows; setChip('chip-inh', nuevos.inh.name); }
   if (arrivalRows || departureRows){ rescatarFilasDeTareas(); buildTasks(); }
   if (guests.length){ renderCal(); renderHoy(); }
   saveState();
