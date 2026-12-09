@@ -770,14 +770,21 @@ setInterval(() => { if (!document.hidden) sbCheckRemote(); }, 60000);
 /* 'art-bases' guarda un juego de listados por cada Día base. Si se subiera el bloque entero, una computadora
    con una copia vieja pisaría los días que la otra ya cargó. Por eso fusionamos día por día: gana siempre la
    versión más nueva (savedAt) de cada fecha, y lo local queda igual a lo compartido. */
+function sinTareas(sn){ return !(sn && Array.isArray(sn.tasks) && sn.tasks.length); }
 async function sbPushBases(k, valStr){
   let mio; try{ mio = JSON.parse(valStr); }catch(e){ return; }
   try{
     const { data } = await sb.from('limp_kv').select('v').eq('k', k).maybeSingle();
     const fusion = Object.assign({}, (data && data.v) || {});
-    let choque = false;
+    let choque = false, traerRemoto = false;
+    const forzarLocal = {};
     for (const [dia, snap] of Object.entries(mio)){
       const rem = fusion[dia];
+      /* Un día "vacío" (sin llegadas/salidas, a lo sumo el In House heredado) NO es trabajo de nadie: se guarda solo
+         al abrir la app o cambiar de Día base. Antes, ese guardado vacío de una PC bloqueaba (o pisaba) los listados
+         que la compañera había cargado de verdad para ese día. Ahora gana siempre el que tiene tareas. */
+      if (rem && sinTareas(snap) && !sinTareas(rem)){ forzarLocal[dia] = rem; traerRemoto = true; continue; }
+      if (rem && !sinTareas(snap) && sinTareas(rem)){ fusion[dia] = snap; continue; }
       /* si otra persona/pestaña cambió ESE día después de que lo bajamos, no lo pisamos con nuestra copia (que puede ser vieja) */
       if (rem && (rem.savedAt || 0) > (SB_BASES_SEEN[dia] || 0) && (rem.savedAt || 0) !== (snap.savedAt || 0)
           && JSON.stringify(rem.tasks || null) !== JSON.stringify(snap.tasks || null)){
@@ -796,9 +803,10 @@ async function sbPushBases(k, valStr){
     /* traemos a lo local los días que solo estaban en lo compartido, sin perder lo que se escribió mientras tanto */
     let actual = {}; try{ actual = JSON.parse(localStorage.getItem(k) || '{}'); }catch(e){}
     for (const [dia, snap] of Object.entries(fusion)){
-      if (!actual[dia] || (snap.savedAt || 0) > (actual[dia].savedAt || 0)) actual[dia] = snap;
+      if (!actual[dia] || (snap.savedAt || 0) > (actual[dia].savedAt || 0) || forzarLocal[dia]) actual[dia] = snap;
     }
     _lsSet(k, JSON.stringify(actual));
+    if (traerRemoto) showSyncBanner('Otra persona ya cargó los listados de ese día. Tocá acá para verlos.', true);
   }catch(e){}
 }
 function sbDel(k){
@@ -831,7 +839,10 @@ async function sbHydrate(){
             let loc = {}; try{ loc = deserialize(localStorage.getItem('art-bases') || '{}') || {}; }catch(e){}
             const rem = deserialize(JSON.stringify(row.v));
             const fus = Object.assign({}, rem);
-            for (const [d, sn] of Object.entries(loc)) if (!fus[d] || (sn.savedAt || 0) > (fus[d].savedAt || 0)) fus[d] = sn;
+            for (const [d, sn] of Object.entries(loc)){
+              /* lo local gana si es más nuevo, o si tiene tareas y lo compartido quedó vacío (guardado automático de otra PC) */
+              if (!fus[d] || (sn.savedAt || 0) > (fus[d].savedAt || 0) || (!sinTareas(sn) && sinTareas(fus[d]))) fus[d] = sn;
+            }
             _lsSet(row.k, serialize(fus));
             for (const [d, sn] of Object.entries(row.v)) SB_BASES_SEEN[d] = (sn && sn.savedAt) || 0;
           } else {
