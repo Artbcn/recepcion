@@ -552,8 +552,7 @@ tr.has-fondo td{background:#FEFBF5}
  <div class="panel" id="panelTareas">
  <div class="hint" id="tareasHint">Cargá el informe <b>Arrival</b> y/o <b>Departure</b> para armar las tareas del equipo — no hace falta cargar los dos, alcanza con el que tengas ese día.</div>
  <div id="tareasBody" style="display:none">
- <div id="mudBox" style="margin:0 0 16px"></div>
- <div id="pextraBox" style="margin:0 0 16px"></div>
+ <div id="qBar"><div id="mudBox"></div><div id="pextraBox"></div></div>
  <div class="bar">
  <span class="count" id="countTareas"></span>
  <span class="fixed-date" title="Sale sola: la fecha base de arriba + 1 día. No se edita a mano.">
@@ -1258,17 +1257,35 @@ function toggleFondoSel(taskId, hab){
 }
 function pextras(){ return lsGet(pextraKey(), []); }
 function savePextras(a){ lsSet(pextraKey(), a); }
+/* desplegable compacto de aptos (con el huésped del In House al lado si lo pedimos) */
+function qSel(id, ph, conZona, conHuesped){
+  const gh = {}; if (conHuesped) (guests || []).forEach(g => { gh[String(g.hab)] = g.huesped; });
+  return '<select id="' + id + '" class="qin"><option value="">' + ph + '</option>'
+    + [...ALL_HABS].sort(cmpHab).map(h => '<option value="' + h + '">' + h + (gh[h] ? ' · ' + esc(gh[h]) : '') + '</option>').join('')
+    + (conZona ? '<option value="Zona común">Zona común</option>' : '') + '</select>';
+}
+(function(){ const st = document.createElement('style'); st.textContent =
+  '#qBar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 12px}#mudBox,#pextraBox{display:contents}'
+  + '.qrow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;align-content:flex-start;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.55)}'
+  + '.qlbl{font-weight:700;font-size:12.5px;flex:0 0 100%}'
+  + '.qin{border:1px solid var(--line);border-radius:7px;padding:4px 6px;font-family:inherit;font-size:12.5px;background:#fff;min-width:0}'
+  + 'select.qin{max-width:150px}'
+  + '.qbtn{border:1px solid var(--line);background:#fff;border-radius:7px;padding:4px 9px;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer}'
+  + '.qchip{display:inline-flex;align-items:center;gap:3px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:2px 3px 2px 8px;font-size:12px;max-width:100%}'
+  + '.qchip b{font-family:"IBM Plex Mono",monospace}'
+  + '.qchip button{border:none;background:transparent;color:#c0392b;cursor:pointer;font-size:11px;padding:0 3px}'
+  + '@media(max-width:900px){#qBar{grid-template-columns:1fr}}';
+  document.head.appendChild(st); })();
 function renderPextras(){
   renderMudanzas();
   const box = document.getElementById('pextraBox'); if (!box) return;
   const list = pextras();
-  const H = '<h3 style="margin:0 0 6px;font-size:14px">Tareas extra sueltas <span style="color:var(--ink-soft);font-weight:400;font-size:12.5px">(le aparecen a la chica para marcar)</span></h3>';
-  const add = '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">'
-    + '<input id="pexHab" placeholder="Apto" inputmode="numeric" style="width:80px;border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">'
-    + '<input id="pexDesc" placeholder="qu\u00e9 hay que hacer (ej: revisar ducha, reponer vasos\u2026)" style="flex:1;min-width:180px;border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">'
-    + '<button id="pexAdd" class="btn">Agregar</button></div>';
-  const items = list.map(e => '<div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin:6px 0"><button class="pex-del" data-id="'+esc(e.id)+'" style="border:none;background:transparent;color:#c0392b;cursor:pointer;font-size:15px;float:right">\u2715</button><b style="font-family:\'IBM Plex Mono\',monospace;font-size:15px">'+esc(e.hab)+'</b> <span style="color:#555">'+esc(e.desc||'')+'</span></div>').join('');
-  box.innerHTML = H + add + items;
+  box.innerHTML = '<div class="qrow"><span class="qlbl">➕ Tarea extra</span>'
+    + qSel('pexHab', 'Apto', true)
+    + '<input id="pexDesc" class="qin" placeholder="qué hay que hacer" style="flex:1;min-width:90px">'
+    + '<button id="pexAdd" class="qbtn">Agregar</button>'
+    + list.map(e => '<span class="qchip"><b>' + esc(e.hab) + '</b> ' + esc(e.desc || '') + '<button class="pex-del" data-id="' + esc(e.id) + '" title="Quitar">✕</button></span>').join('')
+    + '</div>';
   const ab = document.getElementById('pexAdd');
   if (ab) ab.addEventListener('click', () => {
     const hab = (document.getElementById('pexHab').value||'').trim(); if(!hab){document.getElementById('pexHab').focus();return;}
@@ -1335,30 +1352,19 @@ function undoMudanza(id){
 function renderMudanzas(){
   const box = document.getElementById('mudBox'); if (!box) return;
   const list = mudanzas();
-  const inp = 'border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit';
-  const H = '<h3 style="margin:0 0 6px;font-size:14px">Cambios de piso <span style="color:var(--ink-soft);font-weight:400;font-size:12.5px">(huésped que sigue pero se muda: el de origen sale como Salida y el nuevo como Llegada en el parte)</span></h3>';
-  const add = '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">'
-    + '<span style="font-size:13px">Sale de</span><input id="mudDe" placeholder="304" inputmode="numeric" style="width:70px;' + inp + '">'
-    + '<span style="font-size:13px">pasa a</span><input id="mudA" placeholder="305" inputmode="numeric" style="width:70px;' + inp + '">'
-    + '<button id="mudAdd" class="btn">Agregar cambio</button><span id="mudInfo" style="font-size:12.5px;color:var(--ink-soft)"></span></div>'
-    + '<h3 style="margin:12px 0 6px;font-size:14px">Pisos pendientes de ayer <span style="color:var(--ink-soft);font-weight:400;font-size:12.5px">(salida que no se llegó a hacer: entra hoy al parte como Salida, sucia)</span></h3>'
-    + '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">'
-    + '<input id="penHab" placeholder="Apto" inputmode="numeric" style="width:80px;' + inp + '">'
-    + '<input id="penNota" placeholder="nota opcional (ej: no dio tiempo)" style="flex:1;min-width:160px;' + inp + '">'
-    + '<button id="penAdd" class="btn">Agregar pendiente</button></div>';
-  const items = list.map(m => m.pend
-    ? '<div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin:6px 0">'
-      + '<button class="mud-del" data-id="' + esc(m.id) + '" title="Quitar" style="border:none;background:transparent;color:#c0392b;cursor:pointer;font-size:15px;float:right">\u2715</button>'
-      + '<b style="font-family:\'IBM Plex Mono\',monospace;font-size:15px">' + esc(m.hab) + '</b> <span style="color:#555">pendiente de ayer' + (m.nota ? ' · ' + esc(m.nota) : '') + '</span></div>'
-    : '<div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin:6px 0">'
-    + '<button class="mud-del" data-id="' + esc(m.id) + '" title="Quitar este cambio" style="border:none;background:transparent;color:#c0392b;cursor:pointer;font-size:15px;float:right">✕</button>'
-    + '<b style="font-family:\'IBM Plex Mono\',monospace;font-size:15px">' + esc(m.de) + ' → ' + esc(m.a) + '</b> <span style="color:#555">' + esc(m.huesped || '') + '</span></div>').join('');
-  box.innerHTML = H + add + items;
+  const cambios = list.filter(m => !m.pend), pends = list.filter(m => m.pend);
+  box.innerHTML = '<div class="qrow" title="Huésped que sigue pero se muda: el de origen sale como Salida y el nuevo entra como Llegada en el parte"><span class="qlbl">🔁 Cambio de piso</span>'
+    + qSel('mudDe', 'Sale de', false, true).replace('class="qin"', 'class="qin" style="max-width:130px"') + '<span style="font-size:13px">→</span>' + qSel('mudA', 'Pasa a')
+    + '<button id="mudAdd" class="qbtn">Agregar</button>'
+    + cambios.map(m => '<span class="qchip"><b>' + esc(m.de) + ' → ' + esc(m.a) + '</b> ' + esc(m.huesped || '') + '<button class="mud-del" data-id="' + esc(m.id) + '" title="Quitar">✕</button></span>').join('')
+    + '</div>'
+    + '<div class="qrow" title="Salida que ayer no se llegó a hacer: entra hoy al parte como Salida, sucia"><span class="qlbl">⏳ Pendiente de ayer</span>'
+    + qSel('penHab', 'Apto')
+    + '<input id="penNota" class="qin" placeholder="nota (opcional)" style="flex:1;min-width:80px">'
+    + '<button id="penAdd" class="qbtn">Agregar</button>'
+    + pends.map(m => '<span class="qchip"><b>' + esc(m.hab) + '</b> ' + esc(m.nota || 'pendiente') + '<button class="mud-del" data-id="' + esc(m.id) + '" title="Quitar">✕</button></span>').join('')
+    + '</div>';
   const de = document.getElementById('mudDe');
-  de.addEventListener('input', () => {
-    const g = (guests || []).find(x => String(x.hab) === de.value.trim());
-    document.getElementById('mudInfo').textContent = g ? '(' + g.huesped + ')' : '';
-  });
   document.getElementById('mudAdd').addEventListener('click', () => {
     const vDe = de.value.trim(), vA = document.getElementById('mudA').value.trim();
     if (!vDe){ de.focus(); return; }
