@@ -552,6 +552,7 @@ tr.has-fondo td{background:#FEFBF5}
  <div class="panel" id="panelTareas">
  <div class="hint" id="tareasHint">Cargá el informe <b>Arrival</b> y/o <b>Departure</b> para armar las tareas del equipo — no hace falta cargar los dos, alcanza con el que tengas ese día.</div>
  <div id="tareasBody" style="display:none">
+ <div id="mudBox" style="margin:0 0 16px"></div>
  <div id="pextraBox" style="margin:0 0 16px"></div>
  <div class="bar">
  <span class="count" id="countTareas"></span>
@@ -1258,6 +1259,7 @@ function toggleFondoSel(taskId, hab){
 function pextras(){ return lsGet(pextraKey(), []); }
 function savePextras(a){ lsSet(pextraKey(), a); }
 function renderPextras(){
+  renderMudanzas();
   const box = document.getElementById('pextraBox'); if (!box) return;
   const list = pextras();
   const H = '<h3 style="margin:0 0 6px;font-size:14px">Tareas extra sueltas <span style="color:var(--ink-soft);font-weight:400;font-size:12.5px">(le aparecen a la chica para marcar)</span></h3>';
@@ -1274,6 +1276,117 @@ function renderPextras(){
     savePextras(a); renderPextras(); publishParte();
   });
   box.querySelectorAll('.pex-del').forEach(b => b.addEventListener('click', () => { savePextras(pextras().filter(e => e.id !== b.dataset.id)); renderPextras(); publishParte(); }));
+}
+/* ===== cambios de piso: un huésped que sigue su estancia pero se muda de apto (ej. 304 → 305).
+   No viene en Arrival/Departure (es la misma reserva), así que se carga a mano:
+   el apto de origen queda como SALIDA (sucia) y el de destino como LLEGADA para el parte. ===== */
+function mudKey(){ return 'art-mudanza-' + tareasISO; }
+function mudanzas(){ return lsGet(mudKey(), []); }
+function saveMudanzas(a){ lsSet(mudKey(), a); }
+function applyMudanza(m){
+  if (m.pend){   /* piso que ayer no se pudo hacer: entra hoy como salida (sucia) */
+    const t = tasks.find(x => x.hab === m.hab);
+    const nota = 'pendiente de ayer' + (m.nota ? ' · ' + m.nota : '');
+    if (t){
+      t._penPrev = { obs:t.obs, esSalida:t.esSalida, mudNota:t.mudNota || '' };
+      t._pen = m.id; t.obs = 'sucia'; t.esSalida = true;
+      t.mudNota = (t.mudNota ? t.mudNota + ' · ' : '') + nota;
+    } else {
+      tasks.push({ hab:m.hab, tipo:'salida', obs:'sucia', huesped:m.huesped || '', llegada:null, salida:null,
+        ac:'', ju:'', ni:'', ini:'', hora:'', priori:'0', horaSalida:'', esSalida:true, cama:'', coment:'',
+        mudNota:nota, _mudNew:m.id });
+    }
+    return;
+  }
+  const g = (guests || []).find(x => String(x.hab) === m.de) || {};
+  const quien = m.huesped || g.huesped || '';
+  const guardar = t => { if (!t._mudPrev) t._mudPrev = { tipo:t.tipo, obs:t.obs, priori:t.priori, huesped:t.huesped, esSalida:t.esSalida, mudNota:t.mudNota || '' }; t._mud = m.id; };
+  /* origen: se va de ahí → salida, queda sucia */
+  const o = tasks.find(t => t.hab === m.de);
+  if (o){
+    guardar(o);
+    o.obs = 'sucia'; o.esSalida = true;
+    o.mudNota = 'sale ' + (quien || 'el huésped') + ' (cambio a ' + m.a + ')';
+  } else {
+    tasks.push({ hab:m.de, tipo:'salida', obs:'sucia', huesped:quien, llegada:g.checkin || null, salida:null,
+      ac:'', ju:'', ni:'', ini:'', hora:'', priori:'0', horaSalida:'', esSalida:true, cama:'', coment:'',
+      mudNota:'cambio a ' + m.a, _mudNew:m.id });
+  }
+  /* destino: entra el huésped → llegada */
+  const d = tasks.find(t => t.hab === m.a);
+  if (d){
+    guardar(d);
+    const salia = (d.huesped && d.huesped !== quien && (d.tipo === 'salida' || d.esSalida)) ? 'sale ' + d.huesped + ' · ' : '';
+    d.tipo = 'llegada'; d.priori = '1';
+    if (d.esSalida) d.obs = 'sucia';
+    d.huesped = quien || d.huesped;
+    d.mudNota = salia + 'entra por cambio desde ' + m.de;
+  } else {
+    tasks.push({ hab:m.a, tipo:'llegada', obs:'repaso', huesped:quien, llegada:g.checkin || null, salida:g.checkout || null,
+      ac:'', ju:'', ni:'', ini:'', hora:'', priori:'1', horaSalida:'', esSalida:false, cama:'', coment:'',
+      mudNota:'cambio desde ' + m.de, _mudNew:m.id });
+  }
+}
+function undoMudanza(id){
+  tasks = tasks.filter(t => t._mudNew !== id);
+  tasks.forEach(t => { if (t._mud === id && t._mudPrev){ Object.assign(t, t._mudPrev); delete t._mudPrev; delete t._mud; } });
+  tasks.forEach(t => { if (t._pen === id && t._penPrev){ Object.assign(t, t._penPrev); delete t._penPrev; delete t._pen; } });
+}
+function renderMudanzas(){
+  const box = document.getElementById('mudBox'); if (!box) return;
+  const list = mudanzas();
+  const inp = 'border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit';
+  const H = '<h3 style="margin:0 0 6px;font-size:14px">Cambios de piso <span style="color:var(--ink-soft);font-weight:400;font-size:12.5px">(huésped que sigue pero se muda: el de origen sale como Salida y el nuevo como Llegada en el parte)</span></h3>';
+  const add = '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">'
+    + '<span style="font-size:13px">Sale de</span><input id="mudDe" placeholder="304" inputmode="numeric" style="width:70px;' + inp + '">'
+    + '<span style="font-size:13px">pasa a</span><input id="mudA" placeholder="305" inputmode="numeric" style="width:70px;' + inp + '">'
+    + '<button id="mudAdd" class="btn">Agregar cambio</button><span id="mudInfo" style="font-size:12.5px;color:var(--ink-soft)"></span></div>'
+    + '<h3 style="margin:12px 0 6px;font-size:14px">Pisos pendientes de ayer <span style="color:var(--ink-soft);font-weight:400;font-size:12.5px">(salida que no se llegó a hacer: entra hoy al parte como Salida, sucia)</span></h3>'
+    + '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">'
+    + '<input id="penHab" placeholder="Apto" inputmode="numeric" style="width:80px;' + inp + '">'
+    + '<input id="penNota" placeholder="nota opcional (ej: no dio tiempo)" style="flex:1;min-width:160px;' + inp + '">'
+    + '<button id="penAdd" class="btn">Agregar pendiente</button></div>';
+  const items = list.map(m => m.pend
+    ? '<div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin:6px 0">'
+      + '<button class="mud-del" data-id="' + esc(m.id) + '" title="Quitar" style="border:none;background:transparent;color:#c0392b;cursor:pointer;font-size:15px;float:right">\u2715</button>'
+      + '<b style="font-family:\'IBM Plex Mono\',monospace;font-size:15px">' + esc(m.hab) + '</b> <span style="color:#555">pendiente de ayer' + (m.nota ? ' · ' + esc(m.nota) : '') + '</span></div>'
+    : '<div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin:6px 0">'
+    + '<button class="mud-del" data-id="' + esc(m.id) + '" title="Quitar este cambio" style="border:none;background:transparent;color:#c0392b;cursor:pointer;font-size:15px;float:right">✕</button>'
+    + '<b style="font-family:\'IBM Plex Mono\',monospace;font-size:15px">' + esc(m.de) + ' → ' + esc(m.a) + '</b> <span style="color:#555">' + esc(m.huesped || '') + '</span></div>').join('');
+  box.innerHTML = H + add + items;
+  const de = document.getElementById('mudDe');
+  de.addEventListener('input', () => {
+    const g = (guests || []).find(x => String(x.hab) === de.value.trim());
+    document.getElementById('mudInfo').textContent = g ? '(' + g.huesped + ')' : '';
+  });
+  document.getElementById('mudAdd').addEventListener('click', () => {
+    const vDe = de.value.trim(), vA = document.getElementById('mudA').value.trim();
+    if (!vDe){ de.focus(); return; }
+    if (!vA){ document.getElementById('mudA').focus(); return; }
+    if (vDe === vA){ alert('El apto de origen y el de destino son el mismo.'); return; }
+    const a = mudanzas();
+    if (a.some(m => !m.pend && (m.de === vDe || m.a === vA))){ alert('Ya hay un cambio cargado con ese apto. Quitalo primero si querés corregirlo.'); return; }
+    const g = (guests || []).find(x => String(x.hab) === vDe);
+    const m = { id:'mu' + Date.now().toString(36), de:vDe, a:vA, huesped: g ? g.huesped : '' };
+    a.push(m); saveMudanzas(a);
+    applyMudanza(m);
+    renderTareas(); saveState(); publishParte();
+  });
+  document.getElementById('penAdd').addEventListener('click', () => {
+    const hab = document.getElementById('penHab').value.trim();
+    if (!hab){ document.getElementById('penHab').focus(); return; }
+    const a = mudanzas();
+    if (a.some(m => m.pend && m.hab === hab)){ alert('Ese apto ya está cargado como pendiente.'); return; }
+    const m = { id:'mp' + Date.now().toString(36), pend:true, hab, nota: document.getElementById('penNota').value.trim() };
+    a.push(m); saveMudanzas(a);
+    applyMudanza(m);
+    renderTareas(); saveState(); publishParte();
+  });
+  box.querySelectorAll('.mud-del').forEach(b => b.addEventListener('click', () => {
+    saveMudanzas(mudanzas().filter(m => m.id !== b.dataset.id));
+    undoMudanza(b.dataset.id);
+    renderTareas(); saveState(); publishParte();
+  }));
 }
 function parteSnapshot(){
   const list = tasks.length ? sortTasks() : [];
@@ -1326,7 +1439,7 @@ function parteSnapshot(){
     libres,
     notas: $('notesTareas').value,
     pisos: list.map(t => ({
-      hab: t.hab, tipo: t.tipo, tipoLbl: (TIPO_LBL[t.tipo] || t.tipo), obs: t.obs,
+      hab: t.hab, tipo: t.tipo, tipoLbl: (TIPO_LBL[t.tipo] || t.tipo) + (t.mudNota ? ' · ' + t.mudNota : ''), obs: t.obs,
       huesped: t.huesped, pax: `${t.ac}·${t.ju}·${t.ni}·${t.ini}`,
       cama: t.cama, coment: t.coment, horaLleg: t.hora, horaSalida: t.horaSalida, priori: t.priori,
       llegada: fmt(t.llegada), salida: fmt(t.salida)
@@ -3041,7 +3154,7 @@ function buildTasks(){
     /* misma habitación que ya estaba antes de este recargo: recuperamos lo que el usuario escribió a mano */
     const prev = prevByHab.get(t.hab);
     t.hora = prev ? (prev.hora || '') : '';
-    t.priori = (prev && prev.priori !== undefined && prev.priori !== null && prev.priori !== '') ? prev.priori : defaultPriori(t);
+    t.priori = (prev && !prev._mud && prev.priori !== undefined && prev.priori !== null && prev.priori !== '') ? prev.priori : defaultPriori(t);
     t.horaSalida = prev ? (prev.horaSalida || '') : '';
     t.esSalida = depSet.has(t.hab);
     t.cama = '';
@@ -3052,6 +3165,8 @@ function buildTasks(){
       t.cama = (!SOFA_EXCL.has(String(t.hab)) && totalPax > 2) ? 'montar sofá cama' : '';
     }
   });
+  /* los cambios de piso cargados a mano para este día se vuelven a aplicar sobre los listados nuevos */
+  try{ mudanzas().forEach(applyMudanza); }catch(e){}
   /* el informe se arma para el Día base que ya esté seleccionado — no lo tocamos, así podés
      volver a un día anterior y cargar/actualizar sus informes sin que te salte a hoy. */
   archivedISO = null;
@@ -3106,7 +3221,7 @@ function renderTareas(){
     tr.innerHTML = `
       <td><button class="del" title="Quitar fila" aria-label="Quitar fila">✕</button></td>
       <td><span class="hab">${esc(t.hab)}</span></td>
-      <td><span class="tipo ${t.tipo}">${TIPO_LBL[t.tipo] || t.tipo}</span></td>
+      <td><span class="tipo ${t.tipo}">${TIPO_LBL[t.tipo] || t.tipo}</span>${t.mudNota ? `<div style="font-size:11.5px;color:#B5730F;margin-top:3px">🔁 ${esc(t.mudNota)}</div>` : ''}</td>
       <td>${esc(t.huesped)}</td>
       <td>${fmt(t.llegada)}</td>
       <td>${fmt(t.salida)}</td>
@@ -3162,7 +3277,7 @@ function fondoSalidaText(t, dateObj){
   return pend.map(({task, occ}) => (task.checkoutLabel || task.label)).join('; ');
 }
 function taskRow(t, dateObj){
-  return [TIPO_LBL[t.tipo] || t.tipo, fmt(t.llegada), fmt(t.salida), t.huesped, t.hab, t.hora,
+  return [(TIPO_LBL[t.tipo] || t.tipo) + (t.mudNota ? ' · ' + t.mudNota : ''), fmt(t.llegada), fmt(t.salida), t.huesped, t.hab, t.hora,
     String(t.ac), String(t.ju), String(t.ni), String(t.ini), '', t.cama, t.priori, t.obs, t.horaSalida,
     fondoSalidaText(t, dateObj), t.coment];
 }
