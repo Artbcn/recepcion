@@ -1344,6 +1344,17 @@ function applyMudanza(m){
       mudNota:'cambio desde ' + m.de, _mudNew:m.id });
   }
 }
+/* se asegura de que lo cargado en "Cambio de piso" / "Pendiente de ayer" esté aplicado en el parte que hay en
+   pantalla, venga de donde venga (otra PC, cambio de Día base, informe recargado), y saca lo que se quitó en otra PC */
+function ensureMudanzas(){
+  if (!tasks.length) return;
+  const list = mudanzas(), ids = new Set(list.map(m => m.id));
+  const aplicadas = new Set();
+  tasks.forEach(t => { [t._mudNew, t._mud, t._pen].forEach(x => { if (x) aplicadas.add(x); }); });
+  /* solo sacamos lo que se quitó si la lista de este día ya está en este equipo (si no, podría ser que todavía no bajó) */
+  if (localStorage.getItem(mudKey()) !== null) aplicadas.forEach(id => { if (!ids.has(id)) undoMudanza(id); });
+  list.forEach(m => { if (!aplicadas.has(m.id)) applyMudanza(m); });
+}
 function undoMudanza(id){
   tasks = tasks.filter(t => t._mudNew !== id);
   tasks.forEach(t => { if (t._mud === id && t._mudPrev){ Object.assign(t, t._mudPrev); delete t._mudPrev; delete t._mud; } });
@@ -1395,6 +1406,7 @@ function renderMudanzas(){
   }));
 }
 function parteSnapshot(){
+  try{ ensureMudanzas(); }catch(e){}
   const list = tasks.length ? sortTasks() : [];
   let towels = [], clients = [];
   try{
@@ -3103,12 +3115,14 @@ function rescatarFilasDeTareas(){
   const base = t => ({ huesped:t.huesped || '', hab:t.hab, llegada:t.llegada || null, salida:t.salida || null,
                        ac:t.ac ?? '', ju:t.ju ?? '', ni:t.ni ?? '', ini:t.ini ?? '' });
   const target = addDays(refDate(), 1);
+  /* lo que vino de "Cambio de piso" / "Pendiente de ayer" NO es parte de los informes: se vuelve a aplicar solo después */
+  const tasksOrig = tasks.filter(t => !t._mudNew).map(t => Object.assign({}, t, t._mudPrev || {}, t._penPrev || {}));
   if (!arrivalRows){
-    const arr = tasks.filter(t => t.tipo === 'llegada').map(base);
+    const arr = tasksOrig.filter(t => t.tipo === 'llegada').map(base);
     if (arr.length) arrivalRows = arr;
   }
   if (!departureRows){
-    const dep = tasks.filter(t => t.tipo === 'salida' || t.esSalida).map(t =>
+    const dep = tasksOrig.filter(t => t.tipo === 'salida' || t.esSalida).map(t =>
       t.tipo === 'salida' ? base(t) : { huesped:'', hab:t.hab, llegada:null, salida:target, ac:'', ju:'', ni:'', ini:'' });
     if (dep.length) departureRows = dep;
   }
@@ -3194,6 +3208,7 @@ function sortTasks(){
   return list;
 }
 function renderTareas(){
+  try{ ensureMudanzas(); }catch(e){}
   $('tareasHint').style.display = 'none';
   $('tareasBody').style.display = 'block';
   renderPextras();
