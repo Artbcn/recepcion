@@ -444,7 +444,7 @@ tr.has-fondo td{background:#FEFBF5}
 <!-- ===== fin PIN ===== -->
 <header>
  <h1>ART <span class="a1">Lim</span><span class="a2">pieza</span></h1>
- <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28</span>
+ <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28b</span>
  <div class="date-pick">
  <label for="refDate">Día base</label>
  <input type="date" id="refDate">
@@ -1771,12 +1771,92 @@ function incidenciasAgrupadas(){
   return [...groups.values()].map(g => ({ ...g, veces: g.fechas.length, fechas: g.fechas.sort() }))
     .sort((a,b) => b.veces - a.veces || (b.ultima||'').localeCompare(a.ultima||''));
 }
+/* ===== qué se rompe más: agrupa por TIPO de problema, aunque cambie el apartamento o cómo se escribió ===== */
+const INC_RUIDO = /^(ok|revisado|mantenimiento general|nueva tarea|vacio\b|\W*hasta )|programar|llegaron|en el despacho/;
+const INC_HABITUAL = /sili?cona|filtro|by ?pass|extractor|purgador|caudalimetro|campana|cuadro|desague cocina|barrera|burlet|pintar/;
+const INC_TIPOS = [
+  ['Pomos, picaportes y cerraduras', /pomo|picaporte|manilla|manija|perilla|cerradura|cerrojo|bisagra|pestillo/],
+  ['Termostatos', /termostato/],
+  ['Aire acondicionado y aerotermia', /\baires?\b|\bac\b|a\/c|aerotermi|turbina|\bsplit\b|valvula/],
+  ['Jaboneras', /jabonera/],
+  ['Luces y focos', /\bluz\b|\bluces\b|\bfocos?\b|\bleds?\b|bombilla|transformador|lampara|tarjetero/],
+  ['Enchufes', /enchufe/],
+  ['Persianas, ventanas y cortinas', /ventana|persiana|cortina|balcon/],
+  ['Puertas que rozan o no cierran', /puerta/],
+  ['Grifos, duchas y fugas de agua', /grifo|gotea|fuga|\bpica\b|lavabo|ducha|cabezal|\bagua\b|[cs]isterna|inodoro|\bwc\b|vater|atasc|desague|registro/],
+  ['Camas y muebles', /\bcamas?\b|somier|supletori|mueble|estante|\bmesa|\bsilla|\bsofa|\bsfa\b|armario|tornillo/],
+  ['Electrodomésticos', /tetera|nevera|frigorifico|horno|microondas|lavadora|lavavajillas|vitro|\btv\b|tele/]
+];
+function incTexto(s){ return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\(hecho por diego\)|\b(vacio )?(sin|con) llegada( hoy)?/g, '').replace(/\s+/g, ' ').trim(); }
+/* devuelve el tipo, o '' si no es una avería (preventivo o un aviso) */
+function incTipo(s){
+  const t = incTexto(s);
+  if (t.length < 2 || INC_RUIDO.test(t) || INC_HABITUAL.test(t)) return '';
+  const x = INC_TIPOS.find(([, re]) => re.test(t)); return x ? x[0] : 'Otros';
+}
+let INC_VIEJAS = null;   /* notas de los partes y hallazgos de Diego anteriores al registro automático: solo se leen */
+async function cargarIncViejas(){
+  if (INC_VIEJAS || !sb) return;
+  INC_VIEJAS = [];
+  try{
+    const [p, c] = await Promise.all([ sb.from('mant_parte').select('fecha,data').gte('fecha', '2026-01-01'), sb.from('mant_cierre').select('fecha,hab,nota').eq('kind', 'mp_found').gte('fecha', '2026-01-01') ]);
+    const out = [];
+    for (const r of (p.data || [])){ if (r.fecha >= MANT_FOUND_DESDE) continue;
+      for (const k of ['puntual','general','libre']) for (const x of ((r.data || {})[k] || [])) if (String(x.nota || '').trim()) out.push({ fecha:r.fecha, hab:x.hab, desc:x.nota }); }
+    for (const r of (c.data || [])) if (r.fecha < MANT_FOUND_DESDE && String(r.nota || '').trim()) out.push({ fecha:r.fecha, hab:r.hab, desc:r.nota });
+    INC_VIEJAS = out;
+    if (out.length && document.getElementById('incPorTipo')) document.getElementById('incPorTipo').innerHTML = incPorTipoHtml();
+  }catch(e){ INC_VIEJAS = null; }
+}
+function incPorTipo(){
+  const partes = [];
+  for (const e of incidenciasLog().concat(INC_VIEJAS || []))
+    for (const p of String(e.desc || '').split(/\+|\/\/|\n/)){ const tipo = incTipo(p); if (tipo) partes.push({ tipo, hab:ALL_HABS.includes(String(e.hab).trim()) ? String(e.hab).trim() : 'zonas comunes', fecha:String(e.fecha || ''), desc:p.trim() }); }
+  partes.sort((a, b) => a.fecha.localeCompare(b.fecha));
+  /* el mismo problema en el mismo apto dentro de 7 días es una sola avería (el aviso, el recordatorio y el arreglo) */
+  const ult = new Map(), g = new Map(), dia = f => Date.parse(f + 'T00:00:00Z') / 864e5;
+  for (const p of partes){
+    const k = p.tipo + '|' + p.hab, a = ult.get(k);
+    if (a && dia(p.fecha) - dia(a.hasta) <= 7){ a.hasta = p.fecha; if (!a.textos.includes(p.desc)) a.textos.push(p.desc); continue; }
+    const ev = { hab:p.hab, fecha:p.fecha, hasta:p.fecha, textos:[p.desc] }; ult.set(k, ev);
+    if (!g.has(p.tipo)) g.set(p.tipo, []); g.get(p.tipo).push(ev);
+  }
+  const lim = dia(toISO(todayLocal)) - 90;
+  return [...g.entries()].map(([tipo, evs]) => {
+    const habs = {}; evs.forEach(e => { habs[e.hab] = (habs[e.hab] || 0) + 1; });
+    const rec = evs.filter(e => dia(e.fecha) >= lim);
+    return { tipo, evs:evs.slice().reverse(), veces:evs.length, rec:rec.length, recHabs:new Set(rec.map(e => e.hab)).size, habs, ultima:evs[evs.length-1].hasta };
+  }).sort((a, b) => (a.tipo === 'Otros') - (b.tipo === 'Otros') || b.veces - a.veces || b.ultima.localeCompare(a.ultima));
+}
+function incPorTipoHtml(){
+  const f = s => s.split('-').reverse().join('/'), gs = incPorTipo(); if (!gs.length) return '';
+  return `<h3 style="margin:16px 0 6px;font-size:14px">\ud83d\udd01 Qu\u00e9 se rompe m\u00e1s</h3><div class="hint" style="text-align:left;margin-bottom:8px">Suma el mismo tipo de problema en todos los apartamentos, aunque lo hayas escrito distinto. No cuenta el mantenimiento habitual (siliconas, filtros...). Toc\u00e1 una fila para ver el detalle.</div>` +
+    gs.map(g => { const ojo = g.tipo !== 'Otros' && g.recHabs >= 3;
+      return `<details style="border:1px solid ${ojo ? '#eccb8f' : 'var(--line)'};background:${ojo ? '#fdf6e8' : '#fff'};border-radius:10px;margin:5px 0;padding:8px 12px;font-size:13px"><summary style="cursor:pointer"><b>${esc(g.tipo)}</b> \u00b7 <b>${g.veces}</b> ${g.veces === 1 ? 'vez' : 'veces'} en ${Object.keys(g.habs).length} ${Object.keys(g.habs).length === 1 ? 'sitio' : 'sitios'} \u00b7 ${g.rec} en los \u00faltimos 90 d\u00edas${ojo ? ' \u00b7 <span style="color:#a9741a;font-weight:700">\u26a0\ufe0f se repite en varios apartamentos</span>' : ''}</summary>` +
+        `<div style="margin:6px 0;color:var(--ink-soft)">${Object.entries(g.habs).sort((a, b) => b[1] - a[1] || cmpHab(a[0], b[0])).map(([h, n]) => esc(h) + (n > 1 ? ' \u00d7' + n : '')).join(', ')}</div>` +
+        g.evs.map(e => `<div style="padding:3px 0;border-top:1px solid var(--line)">${f(e.fecha)} \u00b7 <b>${esc(e.hab)}</b> \u00b7 ${esc(e.textos.join(' / '))}</div>`).join('') + '</details>'; }).join('');
+}
+/* lo que se escribe en la nota de un apartamento también queda en el historial (si se corrige, se corrige; si se borra, se conserva) */
+function syncNotasLog(snap){
+  if (snap.fecha < MANT_FOUND_DESDE) return;
+  const log = incidenciasLog(); let cambio = false;
+  for (const x of [...snap.puntual, ...snap.general, ...snap.libre]){
+    const desc = String(x.nota || '').trim(), id = 'nt-' + snap.fecha + '-' + x.hab;
+    if (!desc.split(/\+|\/\/|\n/).some(p => { const t = incTexto(p); return t.length > 2 && !INC_RUIDO.test(t); })) continue;
+    const e = log.find(y => y.id === id);
+    if (e){ if (e.desc !== desc){ e.desc = desc; e.descNorm = normDesc(desc); cambio = true; } continue; }
+    if (log.some(y => y.fecha === snap.fecha && String(y.hab).trim() === x.hab && y.descNorm === normDesc(desc))) continue;
+    log.push({ id, fecha:snap.fecha, hab:x.hab, desc, descNorm:normDesc(desc) }); cambio = true;
+  }
+  if (cambio) saveIncidenciasLog(log);
+}
 function renderIncidenciasHistHtml(){
   const log = incidenciasLog();
   if (!log.length) return '';
   const grupos = incidenciasAgrupadas();
   const repetidas = grupos.filter(g => g.veces > 1);
-  let html = `<h3 style="margin:16px 0 6px;font-size:14px">\ud83d\udcca Historial de incidencias <span style="color:var(--ink-soft);font-weight:400;font-size:12.5px">(${log.length} registradas \u00b7 ${repetidas.length} se repitieron)</span></h3>`;
+  cargarIncViejas();
+  let html = `<div id="incPorTipo">${incPorTipoHtml()}</div><h3 style="margin:16px 0 6px;font-size:14px">\ud83d\udcca Historial de incidencias <span style="color:var(--ink-soft);font-weight:400;font-size:12.5px">(${log.length} registradas \u00b7 ${repetidas.length} se repitieron)</span></h3>`;
   html += `<div class="hint" style="text-align:left;margin-bottom:10px">Queda guardado para siempre en este navegador. Un mismo problema en el mismo apto, aunque lo hayas escrito distinto, se agrupa si el texto es igual (may\u00fasculas o espacios no importan).</div>`;
   html += `<button class="btn" id="btnExportIncidencias" style="margin-bottom:10px">\u2b07 Exportar historial a Excel</button>`;
   html += '<div style="overflow-x:auto"><table style="border-collapse:collapse;width:100%;font-size:12.5px">';
@@ -1804,6 +1884,7 @@ function exportIncidenciasExcel(){
     }
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Incidencias');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Tipo de problema', 'Fecha', 'Apartamento', 'Detalle']].concat(...incPorTipo().map(g => g.evs.map(e => [g.tipo, e.fecha.split('-').reverse().join('/'), e.hab, e.textos.join(' / ')])))), 'Por tipo');
     const d = new Date();
     XLSX.writeFile(wb, `Historial_Incidencias_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.xlsx`);
   }catch(e){ showError('No pude exportar: ' + e.message); }
@@ -1841,6 +1922,7 @@ function publishMantParte(force){
   if (!sb) return;
   try{
     const snap = mantParteSnapshot();
+    try{ syncNotasLog(snap); }catch(e){}
     sb.from('mant_parte').upsert({ fecha:snap.fecha, data:snap, updated_at:new Date().toISOString() })
       .then(({error}) => { if (error) showError('No se pudo publicar el parte de mantenimiento (' + error.message + '). Volvé a intentar el cambio.'); }, () => { showError('No se pudo publicar el parte de mantenimiento (sin conexión). Volvé a intentar el cambio.'); });
   }catch(e){}
