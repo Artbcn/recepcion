@@ -444,7 +444,7 @@ tr.has-fondo td{background:#FEFBF5}
 <!-- ===== fin PIN ===== -->
 <header>
  <h1>ART <span class="a1">Lim</span><span class="a2">pieza</span></h1>
- <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28g</span>
+ <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28h</span>
  <div class="date-pick">
  <label for="refDate">Día base</label>
  <input type="date" id="refDate">
@@ -1965,18 +1965,18 @@ function mantEstadoCorto(hab){
   if ((guests || []).some(g => g.hab === hab)) return 'Ocupado';
   return mantFaltanListados() ? '' : 'Vac\u00edo todo el d\u00eda';
 }
+(function(){ const st = document.createElement('style'); st.textContent =
+  '.mpGrid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:10px}'
+  + '.mpSec{display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}'
+  + '.mpSec h3{margin:0 0 8px;font-size:13.5px}'
+  + '.mpFila{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;padding:5px 0;border-top:1px solid var(--line);font-size:13.5px}'
+  + '@media(max-width:900px){.mpGrid{grid-template-columns:minmax(0,1fr)}}'; document.head.appendChild(st); })();
 function renderMantParte(){
   const box = document.getElementById('mantParteBox'); if (!box) return;
   const der = mantDerive(); const mp = mpState(); const hid = new Set(mp.hidden || []);
-  const H = (t) => `<h3 style="margin:12px 0 4px;font-size:13.5px">${t}</h3>`;
-  const cardWrap = (inner) => `<div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:7px 0">${inner}</div>`;
-  let html = '<div style="font-size:19px;font-weight:800;margin-bottom:2px">Parte de mantenimiento del d\u00eda</div>';
-  html += `<div style="color:var(--ink-soft);font-size:12.5px;margin-bottom:8px">se arma solo desde los informes \u00b7 los apartamentos vac\u00edos le llegan solos a Diego, con las tareas para tildar</div>`;
-  const vacN = mantVacios(der, hid).length;
-  html += mantFaltanListados()
-    ? `<div style="background:#fbe9e7;border:2px solid #d98b80;color:#8a2a1e;border-radius:12px;padding:12px 14px;margin:8px 0;font-weight:700">\u26a0\ufe0f Falta subir de este d\u00eda: ${mantFaltan().join(', ')}. Hasta que lo subas, Diego no ve apartamentos vac\u00edos.</div>`
-    : `<div style="background:#e3f4ea;border:2px solid #bfe3d0;color:#1E6B45;border-radius:12px;padding:12px 14px;margin:8px 0;font-weight:700">\u2713 Diego ve ${vacN} apartamento${vacN === 1 ? '' : 's'} vac\u00edo${vacN === 1 ? '' : 's'}. No hace falta que los cargues. Abajo los ves y se los pod\u00e9s sacar.</div>`;
-
+  const sec = (titulo, inner) => `<section class="mpSec"><h3>${titulo}</h3>${inner}</section>`;
+  const filaHab = (h) => `<b style="font-family:'IBM Plex Mono',monospace;font-size:15px">${esc(h)}</b><span style="color:var(--ink-soft);font-size:12px">${esc(mantEstadoCorto(h))}</span>`;
+  const faltan = mantFaltanListados();
   /* todos los vacíos, también los sacados con la ✕ (salen tachados acá, para devolverlos sin ir a buscarlos) */
   const vacTodos = mantVaciosTodos(der, new Set()), vacVe = mantVacios(der, hid).map(x => x.hab);
   const sacadosHoy = vacTodos.map(x => x.hab).filter(h => !vacVe.includes(h));
@@ -1984,56 +1984,49 @@ function renderMantParte(){
   const vacDevolver = (o, habs) => { const claves = vacTodos.filter(x => habs.includes(x.hab)).map(vacClave);
     o.entregados = (o.entregados||[]).filter(h => !habs.includes(h)); o.hidden = (o.hidden||[]).filter(k => !claves.includes(k)); };
   const ocupanHoy = vacTodos.filter(x => x.hasta).map(x => x.hab);
+  let vacHtml = `<div style="color:var(--ink-soft);font-size:12.5px">${faltan ? 'Se ven cuando est\u00e9n cargados los tres listados.' : 'Hoy no hay apartamentos vac\u00edos.'}</div>`;
   if (vacTodos.length){
     const todos = ocupanHoy.every(h => sacadosHoy.includes(h));
     const boton = x => { const off = sacadosHoy.includes(x.hab);
       const cuando = x.hasta ? (x.desde ? 'de ' + x.desde + ' a ' + x.hasta : 'hasta las ' + x.hasta) : (x.desde ? 'desde las ' + x.desde : 'todo el d\u00eda');
-      return `<button class="mp-entrega" data-hab="${esc(x.hab)}" style="border:1px solid ${off ? '#e4dfd4' : '#bfe6cd'};background:${off ? '#f4f1ea' : '#e7f5ec'};color:${off ? '#8a8478' : '#128a4a'};border-radius:999px;padding:6px 12px;font-family:inherit;font-size:13px;cursor:pointer">${off ? `<s><b>${esc(x.hab)}</b></s> \u00b7 sacado \u21ba` : `<b>${esc(x.hab)}</b> \u00b7 ${cuando}`}</button>`; };
-    const grupo = (titulo, xs, extra) => xs.length ? `<div style="font-weight:700;font-size:13px;margin:8px 0 6px">${titulo} (${xs.length})</div><div style="display:flex;flex-wrap:wrap;gap:6px">${xs.map(boton).join('')}</div>${extra || ''}` : '';
-    html += H(`\ud83d\udd11 Apartamentos vac\u00edos <span style="color:var(--ink-soft)">(${vacTodos.length})</span>`);
-    html += cardWrap(
-      `<div style="color:var(--ink-soft);font-size:12.5px">En verde, los que ve Diego. Toc\u00e1 uno para sac\u00e1rselo porque lo vas a entregar; toc\u00e1 otra vez para devolv\u00e9rselo. Lo que le hayas pedido ah\u00ed lo sigue viendo.</div>` +
-      grupo('Llega cliente hoy', vacTodos.filter(x => x.hasta), `<button id="mpEntregaTodos" data-quitar="${todos ? '' : '1'}" class="btn" style="margin-top:8px">${todos ? '\u21ba Devolverle los que se ocupan hoy' : 'Sacarle todos los que se ocupan hoy'}</button>`) +
-      grupo('Sin llegada hoy', vacTodos.filter(x => !x.hasta)));
+      return `<button class="mp-entrega" data-hab="${esc(x.hab)}" style="border:1px solid ${off ? '#e4dfd4' : '#bfe6cd'};background:${off ? '#f4f1ea' : '#e7f5ec'};color:${off ? '#8a8478' : '#128a4a'};border-radius:999px;padding:4px 10px;font-family:inherit;font-size:12.5px;cursor:pointer">${off ? `<s><b>${esc(x.hab)}</b></s> \u00b7 sacado \u21ba` : `<b>${esc(x.hab)}</b> \u00b7 ${cuando}`}</button>`; };
+    const grupo = (titulo, xs, extra) => xs.length ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-weight:700;font-size:12.5px;margin:8px 0 5px">${titulo} (${xs.length})${extra || ''}</div><div style="display:flex;flex-wrap:wrap;gap:5px">${xs.map(boton).join('')}</div>` : '';
+    vacHtml = `<div style="color:var(--ink-soft);font-size:12px">En verde, los que ve. Toc\u00e1 uno para sac\u00e1rselo o devolv\u00e9rselo; lo que le pediste ah\u00ed lo sigue viendo.</div>` +
+      grupo('Llega cliente hoy', vacTodos.filter(x => x.hasta), `<button id="mpEntregaTodos" data-quitar="${todos ? '' : '1'}" class="btn" style="padding:4px 10px;font-size:12px">${todos ? '\u21ba Devolverle todos' : 'Sacarle todos'}</button>`) +
+      grupo('Sin llegada hoy', vacTodos.filter(x => !x.hasta));
   }
 
-  html += H('\ud83d\udce2 Instrucciones para hoy');
-  html += `<textarea id="mpInstrucciones" rows="2" placeholder="ej: pas\u00e1 por la ferreter\u00eda a comprar material para reparaciones..." style="width:100%;border:1px solid var(--line);border-radius:9px;padding:10px 12px;font-family:inherit;font-size:14px;box-sizing:border-box">${esc(mp.instrucciones || '')}</textarea>`;
+  /* ocupa todo el alto de su sección, así no queda hueco al lado de las incidencias */
+  const instrHtml = `<textarea id="mpInstrucciones" placeholder="ej: pas\u00e1 por la ferreter\u00eda a comprar material para reparaciones..." style="flex:1;width:100%;min-height:84px;border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-family:inherit;font-size:14px;box-sizing:border-box;resize:vertical">${esc(mp.instrucciones || '')}</textarea>`;
 
   const manHabsUI = new Set(Object.keys((mp.manual && mp.manual.porApto) || {}));
   const man = mp.manual || { shared:[], porApto:{} };
   const sharedVis = hid.has('shared|_general') ? [] : (man.shared||[]);
   const daily = dailyMantTasks();
-  html += H('\ud83d\udd01 Tareas diarias (siempre en el parte, Lun-Vie)');
-  html += cardWrap(
+  const diariasHtml =
     '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">' + daily.map((t,i) =>
       `<span style="display:inline-flex;align-items:center;gap:6px;background:#eef2f2;border-radius:999px;padding:5px 6px 5px 12px;font-size:13px">${esc(t)}<button class="mp-daily-del" data-i="${i}" style="border:none;background:transparent;color:#c0392b;cursor:pointer;font-weight:700">\u2715</button></span>`
     ).join('') + sharedVis.map((t,i) =>   /* generales solo de hoy (los que vienen del calendario o ya estaban cargados) */
       `<span style="display:inline-flex;align-items:center;gap:6px;background:#fdf6e8;border-radius:999px;padding:5px 6px 5px 12px;font-size:13px">${esc(t)} \u00b7 solo hoy<button class="mp-shared-del" data-i="${i}" style="border:none;background:transparent;color:#c0392b;cursor:pointer;font-weight:700">\u2715</button></span>`
     ).join('') + '</div>' +
-    '<div style="display:flex;gap:6px"><input id="mpDailyNew" placeholder="agregar tarea diaria..." style="flex:1;border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-family:inherit"><button id="mpDailyAdd" class="btn">Agregar</button></div>'
-  );
+    '<div style="display:flex;gap:6px"><input id="mpDailyNew" placeholder="agregar tarea diaria..." style="flex:1;border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-family:inherit"><button id="mpDailyAdd" class="btn">Agregar</button></div>';
   const extras = mp.extras || [];
   const habsAll = ALL_HABS.slice();
-  html += H('\ud83d\udccc Tareas puntuales e incidencias');
-  html += `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0">` +
-    `<select id="mpxHab" style="border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">` +
+  let incHtml = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">` +
+    `<select id="mpxHab" style="max-width:220px;border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">` +
     habsAll.map(h => { const e = mantEstadoCorto(h); return `<option value="${esc(h)}">${esc(h)}${e ? ' \u2014 ' + esc(e) : ''}</option>`; }).join('') +
     `</select>` +
     `<input id="mpxDesc" placeholder="qu\u00e9 hay que hacer \u00b7 varias cosas: separalas con +" style="flex:1;min-width:160px;border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">` +
     `<select id="mpxHora" style="border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">${mpHoraOpts('\u2014 desde \u2014')}</select>` +
     `<select id="mpxHoraFin" style="border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">${mpHoraOpts('\u2014 hasta \u2014')}</select>` +
     `<button id="mpxAdd" class="btn">Agregar</button></div>`;
-  if (extras.length) html += extras.map(e => {
+  incHtml += extras.map(e => {
     const c = countIncidencia(e.hab, e.desc);
     const badge = (c.porApto > 1 || c.total > 1)
-      ? `<div style="margin-top:5px;font-size:11.5px;font-weight:700;color:#a9741a">\ud83d\udd01 ${c.porApto}\u00aa vez en ${esc(e.hab)} \u00b7 ${c.total}\u00aa vez en total</div>`
+      ? `<span style="font-size:11.5px;font-weight:700;color:#a9741a">\ud83d\udd01 ${c.porApto}\u00aa vez en ${esc(e.hab)} \u00b7 ${c.total}\u00aa vez en total</span>`
       : '';
-    return cardWrap(
-      `<button class="mpx-del" data-id="${esc(e.id)}" style="border:none;background:transparent;color:#c0392b;cursor:pointer;font-size:15px;float:right">\u2715</button>` +
-      `<b style="font-family:'IBM Plex Mono',monospace;font-size:16px">${esc(e.hab)}</b> <span style="color:var(--ink-soft);font-size:12px">${esc(mantEstadoCorto(e.hab))}</span> ` +
-      `<span style="color:#555;display:block;margin-top:3px">${esc(e.desc||'')}${e.hora?' \u00b7 '+esc(e.hora):''}</span>` + badge
-    );
+    return `<div class="mpFila">${filaHab(e.hab)}<span>${esc(e.desc||'')}${e.hora ? ' \u00b7 <b>' + esc(e.hora) + '</b>' : ''}</span>${badge}` +
+      `<button class="mpx-del" data-id="${esc(e.id)}" style="margin-left:auto;border:none;background:transparent;color:#c0392b;cursor:pointer;font-size:15px">\u2715</button></div>`;
   }).join('');
 
   /* lo demás que Diego tiene pedido hoy por apartamento (preventivas puestas desde Mant. preventivo, notas ya escritas, tareas pegadas) */
@@ -2047,9 +2040,16 @@ function renderMantParte(){
     const nota = String((mp.notas || {})[h] || '').trim();
     return { h, chips:mantDedupLabels((mp.general || {})[h] || []).map(x => chipPed(x, 'mp-gen', `data-hab="${esc(h)}" data-task="${esc(x)}"`)).join('') + (nota ? chipPed(nota, 'mp-nota-del', `data-hab="${esc(h)}"`) : '') };
   }).filter(x => x.chips);
-  if (pedidos.length) html += pedidos.map(x => cardWrap(`<b style="font-family:'IBM Plex Mono',monospace;font-size:16px">${esc(x.h)}</b> <span style="color:var(--ink-soft);font-size:12px">${esc(mantEstadoCorto(x.h))}</span><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${x.chips}</div>`)).join('');
+  incHtml += pedidos.map(x => `<div class="mpFila">${filaHab(x.h)}${x.chips}</div>`).join('');
 
-  box.innerHTML = html;
+  box.innerHTML = '<div style="font-size:19px;font-weight:800;margin-bottom:8px">Parte de mantenimiento del d\u00eda</div>' +
+    (faltan ? `<div style="background:#fbe9e7;border:2px solid #d98b80;color:#8a2a1e;border-radius:12px;padding:8px 12px;margin:0 0 10px;font-weight:700">\u26a0\ufe0f Falta subir de este d\u00eda: ${mantFaltan().join(', ')}. Hasta que lo subas, Diego no ve apartamentos vac\u00edos.</div>` : '') +
+    '<div class="mpGrid">' +
+    sec('\ud83d\udce2 Instrucciones para hoy', instrHtml) +
+    sec('\ud83d\udccc Tareas puntuales e incidencias', incHtml) +
+    sec('\ud83d\udd01 Tareas diarias (siempre en el parte, Lun-Vie)', diariasHtml) +
+    sec(`\ud83d\udd11 Apartamentos vac\u00edos <span style="color:var(--ink-soft)">${vacTodos.length ? '\u00b7 Diego ve ' + vacVe.length + ' de ' + vacTodos.length : ''}</span>`, vacHtml) +
+    '</div>';
 
   const rep = () => { renderMantParte(); publishMantParte(); };
   box.querySelectorAll('.mp-nota-del').forEach(btn => btn.addEventListener('click', () => { const o=mpState(); o.notas[btn.dataset.hab]=''; saveMp(o); rep(); }));
