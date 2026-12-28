@@ -444,7 +444,7 @@ tr.has-fondo td{background:#FEFBF5}
 <!-- ===== fin PIN ===== -->
 <header>
  <h1>ART <span class="a1">Lim</span><span class="a2">pieza</span></h1>
- <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-08-03b</span>
+ <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28</span>
  <div class="date-pick">
  <label for="refDate">Día base</label>
  <input type="date" id="refDate">
@@ -1240,6 +1240,8 @@ function saveState(){
   saveBaseSnapshot(currentBaseISO || $('refDate').value);
   archiveDay();
   publishParte();
+  /* los vacíos le llegan a Diego al subir los listados, sin tener que abrir su pestaña (nunca sobre días pasados) */
+  if (tasks.length && tareasISO >= toISO(todayLocal)) publishMantParte();
 }
 
 /* ===== publicar el parte del día a Supabase, para la app de limpieza ===== */
@@ -1610,6 +1612,19 @@ async function renderCierre(){
         if (note && note.nota) html += `<div style="margin:-2px 0 8px 14px;color:#7a6a3a;font-size:13px">nota: ${esc(note.nota)}</div>`;
       }
     }
+    /* lo que Diego tildó por su cuenta en los apartamentos vacíos */
+    const yaMostradas = new Set();
+    for (const g of mgroups) for (const it of g.items) for (const t of mTasks(g.kind, it.x)) yaMostradas.add(g.kind + '|' + it.base + '\u00a7' + t);
+    const porCuenta = mcierre.filter(c => c.hecho && ['mp_puntual','mp_general','mp_libre'].includes(c.kind) && String(c.hab).includes('\u00a7') && !yaMostradas.has(c.kind + '|' + c.hab))
+      .sort((a, b) => cmpHab(a.hab, b.hab));
+    if (porCuenta.length){
+      html += '<h3 style="margin:18px 0 4px;color:#0FA3A3">Mantenimiento \u00b7 Hecho en apartamentos vac\u00edos</h3>';
+      for (const c of porCuenta){
+        const [hab, label] = String(c.hab).split('\u00a7');
+        syncPeriodFromCierre(label, hab, fecha);
+        html += rowHtml(hab, true, label, '');
+      }
+    }
     const mfound = mcierre.filter(c => c.kind === 'mp_found');
     if (mfound.length){
       html += '<h3 style="margin:18px 0 4px;color:#0FA3A3">Mantenimiento \u00b7 Encontrado por el chico</h3>';
@@ -1632,17 +1647,18 @@ function autoCtxHab(hab){
   return '';
 }
 function mantDerive(){
-  const puntualHabs = new Set(), departureHabs = new Set();
+  const puntualHabs = new Set(), departureHabs = new Set(), llegadaHabs = new Set();
   const taskByHab = {};
   for (const t of tasks){
     taskByHab[t.hab] = t;
     if (t.tipo === 'llegada' && t.esSalida) puntualHabs.add(t.hab);   /* turnover: ventana salida->llegada */
     else if (t.tipo === 'salida') departureHabs.add(t.hab);          /* se vacia y no se re-ocupa hoy */
+    else if (t.tipo === 'llegada') llegadaHabs.add(t.hab);           /* ya estaba vacio y hoy llega cliente: libre solo hasta las 16 */
   }
   /* además de ventana/vacío, los aptos sin huésped ni movimiento hoy están libres todo el día
      (igual que en Mantenimiento preventivo) — Diego también los puede usar para trabajar tranquilo */
   const ocupadosOconMov = new Set([...puntualHabs, ...departureHabs, ...guests.map(g => g.hab)]);
-  const libreHabs = new Set(ALL_HABS.filter(h => !ocupadosOconMov.has(h)));
+  const libreHabs = new Set(ALL_HABS.filter(h => llegadaHabs.has(h) || !ocupadosOconMov.has(h)));
   const dref = tareasDate();
   const puntual = [...puntualHabs].sort(cmpHab).map(h => {
     const pend = pendingPeriodTasks('mantenimiento', dref, h).map(x => x.task.label);
@@ -1654,7 +1670,7 @@ function mantDerive(){
   });
   const libre = [...libreHabs].sort(cmpHab).map(h => {
     const pendPeriod = pendingPeriodTasks('mantenimiento', dref, h).map(x => x.task.label);
-    return { hab:h, huesped:'', pend: pendPeriod };
+    return { hab:h, huesped:'', pend: pendPeriod, llega: llegadaHabs.has(h) };
   });
   /* ocupados: tienen huésped hoy y NO se vacían ni tienen ventana — Diego no puede entrar a limpiar/trabajar,
      pero pueden avisar una incidencia puntual igual */
@@ -1662,6 +1678,39 @@ function mantDerive(){
   const huespedByHab = {}; guests.forEach(g => { if (!huespedByHab[g.hab]) huespedByHab[g.hab] = g.huesped || ''; });
   const ocupado = [...ocupadoHabs].sort(cmpHab).map(h => ({ hab:h, huesped: huespedByHab[h] || '' }));
   return { puntual, general, libre, ocupado };
+}
+/* ===== apartamentos vacíos para Diego: salen solos de los listados ===== */
+const MANT_SALIDA = '10:00', MANT_LLEGADA = '16:00';
+function mantHoraSalida(hab){
+  const t = (tasks || []).find(x => x.hab === hab), m = /(\d{1,2})(?:[:.hH](\d{2}))?/.exec(String((t && t.horaSalida) || ''));
+  return m ? pad(+m[1]) + ':' + (m[2] || '00') : MANT_SALIDA;
+}
+/* hacen falta los TRES listados propios de este día: con uno solo que falte, un piso ocupado podría parecer vacío */
+function mantFaltan(){
+  const no = id => ['—', 'pendiente', 'opcional', ''].includes(chipName(id).trim());
+  const f = [];
+  if (no('chip-arr')) f.push('llegadas'); if (no('chip-dep')) f.push('salidas');
+  if (no('chip-inh') || /^\(heredado/.test(chipName('chip-inh')) || !(guests || []).length) f.push('alojados (In House)');
+  return f;
+}
+function mantFaltanListados(){ return mantFaltan().length > 0; }
+/* orden en que Diego ve las tareas; las que no estén acá van al final */
+const MANT_ORDEN = ['custommsxcrq7l','silicona_pica','custommsxctdch','silicona_coc','custommsxcuqhn','puerta_bano','filtro_ac2','extractor','purg_aero','bypass','caudalim2','desague','campana','custommsaus6xx','custommvv7uc35','cortinas'];
+/* se ofrecen las activas y también las inactivas que alguna vez se hicieron (tienen fecha en algún apto) */
+function mantOpciones(hab){
+  const est = periodEstado(), orden = t => { const i = MANT_ORDEN.indexOf(t.id); return i < 0 ? 99 : i; };
+  return periodDefs().filter(t => t.cat === 'mantenimiento' && t.scope === 'apto' && (!t.inactiva || Object.values(est[t.id] || {}).some(Boolean)))
+    .sort((a, b) => orden(a) - orden(b))
+    .map(t => ({ id:t.id, label:t.label, ultima:String((est[t.id] && est[t.id][hab]) || '') }));
+}
+function mantVacios(der, hid){
+  if (mantFaltanListados()) return [];
+  const fila = (kind, tipo, x, desde, hasta) => hid.has(kind + '|' + x.hab) ? null : { hab:x.hab, tipo, desde, hasta, opciones:mantOpciones(x.hab) };
+  return [
+    ...der.puntual.map(x => fila('puntual', 'ventana', x, mantHoraSalida(x.hab), MANT_LLEGADA)),
+    ...der.general.map(x => fila('general', 'sale', x, mantHoraSalida(x.hab), '')),
+    ...der.libre.map(x => fila('libre', x.llega ? 'llega' : 'libre', x, '', x.llega ? MANT_LLEGADA : ''))
+  ].filter(Boolean).sort((a, b) => cmpHab(a.hab, b.hab));
 }
 function mpKey(){ return 'art-mantparte-' + tareasISO; }
 function mpState(){ return lsGet(mpKey(), { notas:{}, general:{}, extras:[], hidden:[], manual:{ shared:[], porApto:{} } }); }
@@ -1786,7 +1835,7 @@ function mantParteSnapshot(){
   const compartidas = dailyMantTasks().concat(hid.has('shared|_general') ? [] : (man.shared || []));
   const manual = Object.keys(man.porApto || {}).filter(h => !hid.has('manual|'+h))
     .map(h => ({ hab:h, ctx:autoCtxHab(h), tareas:man.porApto[h].tareas || [] }));
-  return { fecha:tareasISO, generatedAt:Date.now(), instrucciones:(mp.instrucciones || ''), puntual, general, libre, cliente:[], extras, compartidas, manual };
+  return { fecha:tareasISO, generatedAt:Date.now(), instrucciones:(mp.instrucciones || ''), puntual, general, libre, cliente:[], extras, compartidas, manual, vacios:mantVacios(der, hid), faltanListados:mantFaltanListados() };
 }
 function publishMantParte(force){
   if (!sb) return;
@@ -1810,6 +1859,7 @@ function mantEstadoHab(hab){
   const t = (tasks || []).find(x => x.hab === hab);
   if (t && t.tipo === 'llegada' && t.esSalida) return 'Ventana salida\u2192llegada';
   if (t && t.tipo === 'salida') return 'Sale hoy';
+  if (t && t.tipo === 'llegada') return 'Vac\u00edo hasta las ' + MANT_LLEGADA;
   if ((guests || []).some(g => g.hab === hab)) return 'Ocupado';
   return 'Libre';
 }
@@ -1833,7 +1883,11 @@ function renderMantParte(){
   const cardWrap = (inner) => `<div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:7px 0">${inner}</div>`;
   const delBtn = (kind,hab) => `<button class="mp-del" data-kind="${kind}" data-hab="${esc(hab)}" style="border:none;background:transparent;color:#c0392b;cursor:pointer;font-size:15px;float:right">\u2715</button>`;
   let html = '<div style="font-size:19px;font-weight:800;margin-bottom:2px">Parte de mantenimiento del d\u00eda</div>';
-  html += `<div style="color:var(--ink-soft);font-size:12.5px;margin-bottom:8px">se arma solo desde los informes \u00b7 al chico solo le llega lo que cargues</div>`;
+  html += `<div style="color:var(--ink-soft);font-size:12.5px;margin-bottom:8px">se arma solo desde los informes \u00b7 los apartamentos vac\u00edos le llegan solos a Diego, con las tareas para tildar</div>`;
+  const vacN = mantVacios(der, hid).length;
+  html += mantFaltanListados()
+    ? `<div style="background:#fbe9e7;border:2px solid #d98b80;color:#8a2a1e;border-radius:12px;padding:12px 14px;margin:8px 0;font-weight:700">\u26a0\ufe0f Falta subir de este d\u00eda: ${mantFaltan().join(', ')}. Hasta que lo subas, Diego no ve apartamentos vac\u00edos.</div>`
+    : `<div style="background:#e3f4ea;border:2px solid #bfe3d0;color:#1E6B45;border-radius:12px;padding:12px 14px;margin:8px 0;font-weight:700">\u2713 Diego ve ${vacN} apartamento${vacN === 1 ? '' : 's'} vac\u00edo${vacN === 1 ? '' : 's'}. No hace falta que los cargues. Con la \u2715 se lo sac\u00e1s.</div>`;
 
   html += H('\ud83d\udce2 Instrucciones para hoy');
   html += `<div class="hint" style="text-align:left;margin-bottom:8px">Un mensaje libre que Diego ve arriba de todas sus tareas al abrir su app (ej: "pas\u00e1 por la ferreter\u00eda a comprar silicona antes de empezar").</div>`;
@@ -1890,7 +1944,7 @@ function renderMantParte(){
   html += punt.length ? punt.map(x => {
     const sel = genSel(mp, x);
     const chips = mpChipsHtml(x, sel);
-    return mpCardCompact('puntual', x, (x.huesped?esc(x.huesped):'ventana'), mp, sel, chips);
+    return mpCardCompact('puntual', x, 'vac\u00edo de ' + mantHoraSalida(x.hab) + ' a ' + MANT_LLEGADA + ' \u00b7 llega ' + (x.huesped ? esc(x.huesped) : 'cliente'), mp, sel, chips);
   }).join('') : '<div class="none" style="display:block">Sin ventanas de turnover hoy.</div>';
 
   const gen = der.general.filter(x => !hid.has('general|'+x.hab) && !manHabsUI.has(x.hab));
@@ -1899,16 +1953,16 @@ function renderMantParte(){
   else html += gen.map(x => {
     const sel = genSel(mp, x);
     const chips = mpChipsHtml(x, sel);
-    return mpCardCompact('general', x, 'sale hoy', mp, sel, chips);
+    return mpCardCompact('general', x, 'vac\u00edo desde las ' + mantHoraSalida(x.hab), mp, sel, chips);
   }).join('');
 
   const libre = (der.libre || []).filter(x => !hid.has('libre|'+x.hab) && !manHabsUI.has(x.hab));
-  html += H(`\ud83d\udd35 Libres \u2014 sin hu\u00e9sped ni movimiento hoy <span style="color:var(--ink-soft)">(${libre.length})</span>`);
+  html += H(`\ud83d\udd35 Ya est\u00e1n vac\u00edos <span style="color:var(--ink-soft)">(${libre.length})</span>`);
   if (!libre.length) html += '<div class="none" style="display:block">No hay aptos libres hoy.</div>';
   else html += '<div class="mpGrid">' + libre.map(x => {
     const sel = genSel(mp, x);
     const chips = mpChipsHtml(x, sel);
-    return mpCardCompact('libre', x, 'libre', mp, sel, chips);
+    return mpCardCompact('libre', x, x.llega ? 'hasta las ' + MANT_LLEGADA + ' \u00b7 llega cliente' : 'todo el d\u00eda', mp, sel, chips);
   }).join('') + '</div>';
 
   const extras = mp.extras || [];
@@ -2254,6 +2308,7 @@ function periodApartmentsWithMovementToday(task){
     for (const t of tasks){
       if (t.tipo === 'llegada' && t.esSalida) map.set(t.hab, 'ventana');
       else if (t.tipo === 'salida') map.set(t.hab, 'vacio');
+      else if (t.tipo === 'llegada') map.set(t.hab, 'libre');   /* vacío hasta que llega el cliente */
     }
     /* además, los aptos que hoy no tienen huésped ni movimiento están libres todo el día
        (más cómodos para trabajar que los de ventana, que solo tienen unas horas) */
@@ -3989,14 +4044,32 @@ function mantDebeActualizar(id, hab, cur, fecha){
   return String(cur) < fecha;                          /* solo si es más nueva */
 }
 var _mantSyncRunning = false;
+/* "Otra cosa que hiciste" de Diego entra en el historial de incidencias, que es lo que lee Revisión de Pisos.
+   Solo desde esta fecha, para no cargar de golpe lo antiguo. */
+const MANT_FOUND_DESDE = '2026-12-28';
+async function syncIncidenciasDeDiego(){
+  const { data, error } = await sb.from('mant_cierre').select('id,hab,nota,fecha').eq('kind', 'mp_found').gte('fecha', MANT_FOUND_DESDE);
+  if (error || !data) return;
+  const log = incidenciasLog(), vivos = new Set(data.map(c => 'mf-' + c.id));
+  const nuevo = log.filter(e => !String(e.id).startsWith('mf-') || vivos.has(e.id));
+  const estan = new Set(nuevo.map(e => e.id));
+  let cambio = nuevo.length !== log.length;
+  for (const c of data){
+    if (estan.has('mf-' + c.id) || !String(c.nota || '').trim()) continue;
+    const desc = String(c.nota).trim() + ' (hecho por Diego)';
+    nuevo.push({ id:'mf-' + c.id, fecha:c.fecha, hab:String(c.hab).trim(), desc, descNorm:normDesc(c.nota) }); cambio = true;
+  }
+  if (cambio) saveIncidenciasLog(nuevo);
+}
 async function syncMantDesdeDiego(){
   if (!sb || _mantSyncRunning) return;
   _mantSyncRunning = true;
+  try{ await syncIncidenciasDeDiego(); }catch(e){}
   try{
     const desde = toISO(addDays(new Date(), -60));
     const [rp, rc] = await Promise.all([
       sb.from('mant_parte').select('fecha,data').gte('fecha', desde),
-      sb.from('mant_cierre').select('kind,hab,hecho,fecha').gte('fecha', desde).in('kind', ['mp_puntual','mp_general','mp_libre'])
+      sb.from('mant_cierre').select('kind,hab,hecho,fecha,nota').gte('fecha', desde).in('kind', ['mp_puntual','mp_general','mp_libre'])
     ]);
     if (rp.error || rc.error) return;
     const hecho = new Set((rc.data || []).filter(c => c.hecho).map(c => c.fecha + '|' + c.kind + '|' + c.hab));
@@ -4017,9 +4090,25 @@ async function syncMantDesdeDiego(){
         }
       }
     }
+    /* lo que tildó por su cuenta en un apartamento vacío cuenta igual que lo pedido */
+    const destildadas = [];
+    for (const c of (rc.data || [])){
+      const [hab, label] = String(c.hab).split('§'); if (!label) continue;
+      const id = mantTaskIdFor(label); if (!id) continue;
+      const k = id + '|' + hab;
+      if (c.hecho){ (siH[k] = siH[k] || []).push(c.fecha); if (!ultHecha[k] || ultHecha[k] < c.fecha) ultHecha[k] = c.fecha; }
+      else if (/^prev:/.test(c.nota || '')) destildadas.push({ id, hab, k, fecha:c.fecha, prev:c.nota.slice(5) });
+    }
     MANT_NOHECHA = noH; MANT_HECHA = siH;
     /* "Última vez" se completa solo con lo que Diego marcó de verdad */
     const est = periodEstado(); let cambio = false;
+    /* si Diego destildó algo por error, vuelve la fecha que había antes */
+    for (const d of destildadas){
+      if (est[d.id] && est[d.id][d.hab] === d.fecha && !(siH[d.k] || []).includes(d.fecha)){
+        if (d.prev) est[d.id][d.hab] = d.prev; else delete est[d.id][d.hab];
+        cambio = true;
+      }
+    }
     for (const [k, f] of Object.entries(ultHecha)){
       const [id, hab] = k.split('|');
       if (mantDebeActualizar(id, hab, est[id] && est[id][hab], f)){ est[id] = est[id] || {}; est[id][hab] = f; cambio = true; }
