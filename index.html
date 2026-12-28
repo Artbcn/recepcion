@@ -444,7 +444,7 @@ tr.has-fondo td{background:#FEFBF5}
 <!-- ===== fin PIN ===== -->
 <header>
  <h1>ART <span class="a1">Lim</span><span class="a2">pieza</span></h1>
- <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28d</span>
+ <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28e</span>
  <div class="date-pick">
  <label for="refDate">Día base</label>
  <input type="date" id="refDate">
@@ -1712,21 +1712,18 @@ function mantOpciones(hab){
     .sort((a, b) => orden(a) - orden(b))
     .map(t => ({ id:t.id, label:t.label, ultima:String((est[t.id] && est[t.id][hab]) || '') }));
 }
-/* los vacíos que hoy se ocupan (llega cliente): recepción se los puede sacar a Diego de la lista, sin borrar lo que le pidió ahí */
-function mantSeOcupan(der, hid){
-  return [...der.puntual.filter(x => !hid.has('puntual|' + x.hab)), ...der.libre.filter(x => x.llega && !hid.has('libre|' + x.hab))].map(x => x.hab).sort(cmpHab);
-}
-function mantEntregados(der, hid){ const e = mpState().entregados || []; return mantSeOcupan(der, hid).filter(h => e.includes(h)); }
-function mantVacios(der, hid){
+/* todos los vacíos del día; los que recepción marca como entregados no le salen a Diego en la lista (lo que le pidió ahí sí) */
+function mantVaciosTodos(der, hid){
   if (mantFaltanListados()) return [];
-  const entregados = new Set(mantEntregados(der, hid));
   const fila = (kind, tipo, x, desde, hasta) => hid.has(kind + '|' + x.hab) ? null : { hab:x.hab, tipo, desde, hasta, opciones:mantOpciones(x.hab) };
   return [
     ...der.puntual.map(x => fila('puntual', 'ventana', x, mantHoraSalida(x.hab), MANT_LLEGADA)),
     ...der.general.map(x => fila('general', 'sale', x, mantHoraSalida(x.hab), '')),
     ...der.libre.map(x => fila('libre', x.llega ? 'llega' : 'libre', x, '', x.llega ? MANT_LLEGADA : ''))
-  ].filter(x => x && !entregados.has(x.hab)).sort((a, b) => cmpHab(a.hab, b.hab));
+  ].filter(Boolean).sort((a, b) => cmpHab(a.hab, b.hab));
 }
+function mantEntregados(der, hid){ const e = mpState().entregados || []; return mantVaciosTodos(der, hid).map(x => x.hab).filter(h => e.includes(h)); }
+function mantVacios(der, hid){ const e = mantEntregados(der, hid); return mantVaciosTodos(der, hid).filter(x => !e.includes(x.hab)); }
 function mpKey(){ return 'art-mantparte-' + tareasISO; }
 function mpState(){ return lsGet(mpKey(), { notas:{}, general:{}, extras:[], hidden:[], manual:{ shared:[], porApto:{} } }); }
 function saveMp(o){ lsSet(mpKey(), o); }
@@ -1984,17 +1981,21 @@ function renderMantParte(){
   const vacN = mantVacios(der, hid).length;
   html += mantFaltanListados()
     ? `<div style="background:#fbe9e7;border:2px solid #d98b80;color:#8a2a1e;border-radius:12px;padding:12px 14px;margin:8px 0;font-weight:700">\u26a0\ufe0f Falta subir de este d\u00eda: ${mantFaltan().join(', ')}. Hasta que lo subas, Diego no ve apartamentos vac\u00edos.</div>`
-    : `<div style="background:#e3f4ea;border:2px solid #bfe3d0;color:#1E6B45;border-radius:12px;padding:12px 14px;margin:8px 0;font-weight:700">\u2713 Diego ve ${vacN} apartamento${vacN === 1 ? '' : 's'} vac\u00edo${vacN === 1 ? '' : 's'}. No hace falta que los cargues. Con la \u2715 se lo sac\u00e1s.</div>`;
+    : `<div style="background:#e3f4ea;border:2px solid #bfe3d0;color:#1E6B45;border-radius:12px;padding:12px 14px;margin:8px 0;font-weight:700">\u2713 Diego ve ${vacN} apartamento${vacN === 1 ? '' : 's'} vac\u00edo${vacN === 1 ? '' : 's'}. No hace falta que los cargues. Abajo los ves y se los pod\u00e9s sacar.</div>`;
 
-  const ocupanHoy = mantFaltanListados() ? [] : mantSeOcupan(der, hid), entregadosHoy = mantEntregados(der, hid);
-  if (ocupanHoy.length){
-    const todos = entregadosHoy.length === ocupanHoy.length;
-    html += H(`\ud83d\udd11 Se ocupan hoy <span style="color:var(--ink-soft)">(${ocupanHoy.length})</span>`);
+  const vacTodos = mantVaciosTodos(der, hid), entregadosHoy = mantEntregados(der, hid);
+  const ocupanHoy = vacTodos.filter(x => x.hasta).map(x => x.hab);
+  if (vacTodos.length){
+    const todos = ocupanHoy.every(h => entregadosHoy.includes(h));
+    const boton = x => { const off = entregadosHoy.includes(x.hab);
+      const cuando = x.hasta ? (x.desde ? 'de ' + x.desde + ' a ' + x.hasta : 'hasta las ' + x.hasta) : (x.desde ? 'desde las ' + x.desde : 'todo el d\u00eda');
+      return `<button class="mp-entrega" data-hab="${esc(x.hab)}" style="border:1px solid ${off ? '#e4dfd4' : '#bfe6cd'};background:${off ? '#f4f1ea' : '#e7f5ec'};color:${off ? '#8a8478' : '#128a4a'};border-radius:999px;padding:6px 12px;font-family:inherit;font-size:13px;cursor:pointer">${off ? `<s><b>${esc(x.hab)}</b></s> \u00b7 sacado` : `<b>${esc(x.hab)}</b> \u00b7 ${cuando}`}</button>`; };
+    const grupo = (titulo, xs, extra) => xs.length ? `<div style="font-weight:700;font-size:13px;margin:8px 0 6px">${titulo} (${xs.length})</div><div style="display:flex;flex-wrap:wrap;gap:6px">${xs.map(boton).join('')}</div>${extra || ''}` : '';
+    html += H(`\ud83d\udd11 Apartamentos vac\u00edos <span style="color:var(--ink-soft)">(${vacTodos.length})</span>`);
     html += cardWrap(
-      `<div style="color:var(--ink-soft);font-size:12.5px;margin-bottom:8px">Toc\u00e1 un apartamento para sac\u00e1rselo a Diego de la lista de vac\u00edos; toc\u00e1 otra vez para devolv\u00e9rselo. Lo que le hayas pedido ah\u00ed lo sigue viendo.</div>` +
-      '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">' + ocupanHoy.map(h => { const off = entregadosHoy.includes(h);
-        return `<button class="mp-entrega" data-hab="${esc(h)}" style="border:1px solid ${off ? '#e4dfd4' : '#bfe6cd'};background:${off ? '#f4f1ea' : '#e7f5ec'};color:${off ? '#8a8478' : '#128a4a'};border-radius:999px;padding:6px 12px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer">${off ? `<s>${esc(h)}</s> \u00b7 sacado` : esc(h) + ' \u00b7 lo ve'}</button>`; }).join('') + '</div>' +
-      `<button id="mpEntregaTodos" data-quitar="${todos ? '' : '1'}" class="btn">${todos ? '\u21ba Devolv\u00e9rselos todos' : 'Sacarle a Diego todos los que se ocupan hoy'}</button>`);
+      `<div style="color:var(--ink-soft);font-size:12.5px">En verde, los que ve Diego. Toc\u00e1 uno para sac\u00e1rselo porque lo vas a entregar; toc\u00e1 otra vez para devolv\u00e9rselo. Lo que le hayas pedido ah\u00ed lo sigue viendo.</div>` +
+      grupo('Llega cliente hoy', vacTodos.filter(x => x.hasta), `<button id="mpEntregaTodos" data-quitar="${todos ? '' : '1'}" class="btn" style="margin-top:8px">${todos ? '\u21ba Devolverle los que se ocupan hoy' : 'Sacarle todos los que se ocupan hoy'}</button>`) +
+      grupo('Sin llegada hoy', vacTodos.filter(x => !x.hasta)));
   }
 
   html += H('\ud83d\udce2 Instrucciones para hoy');
@@ -2141,7 +2142,7 @@ function renderMantParte(){
     const o=mpState(), h=btn.dataset.hab, e=o.entregados||[]; o.entregados = e.includes(h) ? e.filter(x => x !== h) : [...e, h]; saveMp(o); rep();
   }));
   const entregaTodosBtn = document.getElementById('mpEntregaTodos');
-  if (entregaTodosBtn) entregaTodosBtn.addEventListener('click', () => { const o=mpState(); o.entregados = entregaTodosBtn.dataset.quitar ? ocupanHoy.slice() : []; saveMp(o); rep(); });
+  if (entregaTodosBtn) entregaTodosBtn.addEventListener('click', () => { const o=mpState(); const resto = (o.entregados||[]).filter(h => !ocupanHoy.includes(h)); o.entregados = entregaTodosBtn.dataset.quitar ? [...resto, ...ocupanHoy] : resto; saveMp(o); rep(); });
   box.querySelectorAll('.mp-restore').forEach(btn => btn.addEventListener('click', () => {
     const o=mpState(); o.hidden=(o.hidden||[]).filter(k => k !== btn.dataset.kind+'|'+btn.dataset.hab); saveMp(o); rep();
   }));
