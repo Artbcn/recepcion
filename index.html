@@ -444,7 +444,7 @@ tr.has-fondo td{background:#FEFBF5}
 <!-- ===== fin PIN ===== -->
 <header>
  <h1>ART <span class="a1">Lim</span><span class="a2">pieza</span></h1>
- <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28b</span>
+ <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28c</span>
  <div class="date-pick">
  <label for="refDate">Día base</label>
  <input type="date" id="refDate">
@@ -1580,7 +1580,16 @@ async function renderCierre(){
   try{ const r = await sb.from('mant_parte').select('data').eq('fecha', fecha).maybeSingle(); mparte = (r.data && r.data.data) || null; }catch(e){}
   const mmap = {}; for (const c of mcierre) mmap[c.kind + '|' + c.hab] = c;
   if (mparte){
+    /* igual que en la app de Diego: lo escrito con "+" son tareas separadas (si ya se marcó el texto entero, se deja junto) */
+    const partesDe = (kind, base, txt) => {
+      if (!txt) return [];
+      const c = mmap[kind + '|' + base + '\u00a7' + txt];
+      if (!txt.includes('+') || (c && c.hecho)) return [txt];
+      return [...new Set(txt.split('+').map(s => s.trim()).filter(Boolean))];
+    };
     const mTasks = (kind, x) => {
+      if (['mp_general','mp_libre','mp_puntual'].includes(kind)){ const a = (x.tareas||[]).concat(partesDe(kind, x.hab, x.nota)); if (a.length) return a; }
+      if (kind === 'mp_extra'){ const a = partesDe(kind, x.id, x.desc); if (a.length) return a; }
       if (kind === 'mp_general') return (x.tareas||[]).concat(x.nota ? [x.nota] : []).length ? (x.tareas||[]).concat(x.nota ? [x.nota] : []) : ['Mantenimiento general'];
       if (kind === 'mp_libre') return (x.tareas||[]).concat(x.nota ? [x.nota] : []).length ? (x.tareas||[]).concat(x.nota ? [x.nota] : []) : ['Mantenimiento general'];
       if (kind === 'mp_puntual') return (x.tareas||[]).concat(x.nota ? [x.nota] : []).length ? (x.tareas||[]).concat(x.nota ? [x.nota] : []) : ['Revisar'];
@@ -1956,7 +1965,7 @@ function mpCardCompact(kind, x, label, mp, sel, chips){
     `<summary style="display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;font-size:13px"><b style="font-family:'IBM Plex Mono',monospace;font-size:15px">${esc(x.hab)}</b><span style="color:var(--ink-soft)">${label}</span>${nota ? '<span title="tiene nota" style="font-size:12px">\ud83d\udcdd</span>' : ''}${badge}` +
     `<button class="mp-del" data-kind="${kind}" data-hab="${esc(x.hab)}" style="border:none;background:transparent;color:#c0392b;cursor:pointer;font-size:14px;padding:0 2px">\u2715</button></summary>` +
     `<div style="display:flex;flex-wrap:wrap;margin-top:4px">${chips || '<span style="color:var(--ink-soft);font-size:12px;font-style:italic;margin:3px">Sin preventivas pendientes.</span>'}</div>` +
-    `<input class="mp-nota" data-hab="${esc(x.hab)}" placeholder="reparaci\u00f3n chica (enchufe, canilla, gotera\u2026) \u2014 opcional" value="${esc(nota)}" style="width:100%;margin-top:6px;border:1px solid var(--line);border-radius:9px;padding:6px 9px;font-family:inherit;font-size:13px"></details>`;
+    `<input class="mp-nota" data-hab="${esc(x.hab)}" placeholder="qu\u00e9 hay que arreglar \u00b7 si son varias cosas, separalas con +" value="${esc(nota)}" style="width:100%;margin-top:6px;border:1px solid var(--line);border-radius:9px;padding:6px 9px;font-family:inherit;font-size:13px"></details>`;
 }
 function renderMantParte(){
   const box = document.getElementById('mantParteBox'); if (!box) return;
@@ -2056,7 +2065,7 @@ function renderMantParte(){
     `<select id="mpxHab" style="border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">` +
     habsAll.map(h => { const g = (guests||[]).find(x => x.hab === h); return `<option value="${esc(h)}">${esc(h)} \u2014 ${esc(mantEstadoHab(h))}${g && g.huesped ? ' \u00b7 ' + esc(g.huesped) : ''}</option>`; }).join('') +
     `</select>` +
-    `<input id="mpxDesc" placeholder="qu\u00e9 hay que hacer (agua, luz, cama rota\u2026)" style="flex:1;min-width:160px;border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">` +
+    `<input id="mpxDesc" placeholder="qu\u00e9 hay que hacer \u00b7 varias cosas: separalas con +" style="flex:1;min-width:160px;border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">` +
     `<select id="mpxHora" style="border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">${mpHoraOpts('\u2014 desde \u2014')}</select>` +
     `<select id="mpxHoraFin" style="border:1px solid var(--line);border-radius:9px;padding:8px;font-family:inherit">${mpHoraOpts('\u2014 hasta \u2014')}</select>` +
     `<button id="mpxAdd" class="btn">Agregar</button></div>`;
