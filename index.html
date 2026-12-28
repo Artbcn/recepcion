@@ -444,7 +444,7 @@ tr.has-fondo td{background:#FEFBF5}
 <!-- ===== fin PIN ===== -->
 <header>
  <h1>ART <span class="a1">Lim</span><span class="a2">pieza</span></h1>
- <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28e</span>
+ <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28f</span>
  <div class="date-pick">
  <label for="refDate">Día base</label>
  <input type="date" id="refDate">
@@ -685,6 +685,7 @@ tr.has-fondo td{background:#FEFBF5}
  <div class="panel" id="panelMantP">
    <div style="font-size:19px;font-weight:800;margin-bottom:2px">Mantenimiento preventivo</div>
    <div class="hint" style="text-align:left;margin-bottom:14px">Tareas periódicas de mantenimiento, por apartamento, y de zonas comunes (todo el edificio). Período editable. Se ofrecen solas a Diego cuando el apto se desocupa o tiene ventana.</div>
+   <div id="incHistBox"></div>
    <div id="mantPBody"></div>
  </div>
 
@@ -1868,9 +1869,8 @@ function renderIncidenciasHistHtml(){
   const grupos = incidenciasAgrupadas();
   const repetidas = grupos.filter(g => g.veces > 1);
   cargarIncViejas();
-  let html = `<div id="incPorTipo">${incPorTipoHtml()}</div><h3 style="margin:16px 0 6px;font-size:14px">\ud83d\udcca Historial de incidencias <span style="color:var(--ink-soft);font-weight:400;font-size:12.5px">(${log.length} registradas \u00b7 ${repetidas.length} se repitieron)</span></h3>`;
+  let html = `<div id="incPorTipo">${incPorTipoHtml()}</div><h3 style="margin:16px 0 6px;font-size:14px">Todas las incidencias <span style="color:var(--ink-soft);font-weight:400;font-size:12.5px">(${log.length} registradas \u00b7 ${repetidas.length} se repitieron)</span></h3>`;
   html += `<div class="hint" style="text-align:left;margin-bottom:10px">Queda guardado para siempre en este navegador. Un mismo problema en el mismo apto, aunque lo hayas escrito distinto, se agrupa si el texto es igual (may\u00fasculas o espacios no importan).</div>`;
-  html += `<button class="btn" id="btnExportIncidencias" style="margin-bottom:10px">\u2b07 Exportar historial a Excel</button>`;
   html += '<div style="overflow-x:auto"><table style="border-collapse:collapse;width:100%;font-size:12.5px">';
   html += '<tr><th style="text-align:left;padding:6px 8px;border-bottom:1.5px solid var(--line)">Apto</th><th style="text-align:left;padding:6px 8px;border-bottom:1.5px solid var(--line)">Problema</th><th style="padding:6px 8px;border-bottom:1.5px solid var(--line)">Veces</th><th style="text-align:left;padding:6px 8px;border-bottom:1.5px solid var(--line)">\u00daltima vez</th><th style="text-align:left;padding:6px 8px;border-bottom:1.5px solid var(--line)">Fechas</th></tr>';
   for (const g of grupos){
@@ -1885,6 +1885,13 @@ function renderIncidenciasHistHtml(){
   }
   html += '</table></div>';
   return html;
+}
+/* va plegado en Mant. preventivo: solo se ve el título hasta que lo abrís */
+function renderIncHist(){
+  const box = $('incHistBox'), abierto = !!box.querySelector('details[open]'), cuerpo = renderIncidenciasHistHtml();
+  box.innerHTML = cuerpo ? `<details${abierto ? ' open' : ''} style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 14px"><summary style="cursor:pointer;font-weight:700;font-size:14px">\ud83d\udcca Historial de incidencias</summary>` +
+    `<button class="btn" id="btnExportIncidencias" style="margin-top:10px">\u2b07 Descargar Excel</button>${cuerpo}</details>` : '';
+  const b = document.getElementById('btnExportIncidencias'); if (b) b.addEventListener('click', exportIncidenciasExcel);
 }
 function exportIncidenciasExcel(){
   try{
@@ -1983,13 +1990,18 @@ function renderMantParte(){
     ? `<div style="background:#fbe9e7;border:2px solid #d98b80;color:#8a2a1e;border-radius:12px;padding:12px 14px;margin:8px 0;font-weight:700">\u26a0\ufe0f Falta subir de este d\u00eda: ${mantFaltan().join(', ')}. Hasta que lo subas, Diego no ve apartamentos vac\u00edos.</div>`
     : `<div style="background:#e3f4ea;border:2px solid #bfe3d0;color:#1E6B45;border-radius:12px;padding:12px 14px;margin:8px 0;font-weight:700">\u2713 Diego ve ${vacN} apartamento${vacN === 1 ? '' : 's'} vac\u00edo${vacN === 1 ? '' : 's'}. No hace falta que los cargues. Abajo los ves y se los pod\u00e9s sacar.</div>`;
 
-  const vacTodos = mantVaciosTodos(der, hid), entregadosHoy = mantEntregados(der, hid);
+  /* todos los vacíos, también los sacados con la ✕ (salen tachados acá, para devolverlos sin ir a buscarlos) */
+  const vacTodos = mantVaciosTodos(der, new Set()), vacVe = mantVacios(der, hid).map(x => x.hab);
+  const sacadosHoy = vacTodos.map(x => x.hab).filter(h => !vacVe.includes(h));
+  const vacClave = x => (x.tipo === 'ventana' ? 'puntual|' : x.tipo === 'sale' ? 'general|' : 'libre|') + x.hab;
+  const vacDevolver = (o, habs) => { const claves = vacTodos.filter(x => habs.includes(x.hab)).map(vacClave);
+    o.entregados = (o.entregados||[]).filter(h => !habs.includes(h)); o.hidden = (o.hidden||[]).filter(k => !claves.includes(k)); };
   const ocupanHoy = vacTodos.filter(x => x.hasta).map(x => x.hab);
   if (vacTodos.length){
-    const todos = ocupanHoy.every(h => entregadosHoy.includes(h));
-    const boton = x => { const off = entregadosHoy.includes(x.hab);
+    const todos = ocupanHoy.every(h => sacadosHoy.includes(h));
+    const boton = x => { const off = sacadosHoy.includes(x.hab);
       const cuando = x.hasta ? (x.desde ? 'de ' + x.desde + ' a ' + x.hasta : 'hasta las ' + x.hasta) : (x.desde ? 'desde las ' + x.desde : 'todo el d\u00eda');
-      return `<button class="mp-entrega" data-hab="${esc(x.hab)}" style="border:1px solid ${off ? '#e4dfd4' : '#bfe6cd'};background:${off ? '#f4f1ea' : '#e7f5ec'};color:${off ? '#8a8478' : '#128a4a'};border-radius:999px;padding:6px 12px;font-family:inherit;font-size:13px;cursor:pointer">${off ? `<s><b>${esc(x.hab)}</b></s> \u00b7 sacado` : `<b>${esc(x.hab)}</b> \u00b7 ${cuando}`}</button>`; };
+      return `<button class="mp-entrega" data-hab="${esc(x.hab)}" style="border:1px solid ${off ? '#e4dfd4' : '#bfe6cd'};background:${off ? '#f4f1ea' : '#e7f5ec'};color:${off ? '#8a8478' : '#128a4a'};border-radius:999px;padding:6px 12px;font-family:inherit;font-size:13px;cursor:pointer">${off ? `<s><b>${esc(x.hab)}</b></s> \u00b7 sacado \u21ba` : `<b>${esc(x.hab)}</b> \u00b7 ${cuando}`}</button>`; };
     const grupo = (titulo, xs, extra) => xs.length ? `<div style="font-weight:700;font-size:13px;margin:8px 0 6px">${titulo} (${xs.length})</div><div style="display:flex;flex-wrap:wrap;gap:6px">${xs.map(boton).join('')}</div>${extra || ''}` : '';
     html += H(`\ud83d\udd11 Apartamentos vac\u00edos <span style="color:var(--ink-soft)">(${vacTodos.length})</span>`);
     html += cardWrap(
@@ -2049,30 +2061,36 @@ function renderMantParte(){
     }).join('');
   }
 
+  const sacados = (kind, xs) => xs.filter(x => hid.has(kind + '|' + x.hab) && !manHabsUI.has(x.hab)).map(x =>
+    `<div style="display:flex;align-items:center;gap:8px;background:#faf8f3;border:1px dashed var(--line);border-radius:10px;padding:6px 10px;margin:4px 0;font-size:13px"><s style="font-family:'IBM Plex Mono',monospace;font-size:15px;font-weight:700;color:#a8a196">${esc(x.hab)}</s><span style="color:var(--ink-soft)">sacado</span>` +
+    `<button class="mp-restore" data-kind="${kind}" data-hab="${esc(x.hab)}" style="margin-left:auto;border:none;background:transparent;color:#0FA3A3;font-weight:700;font-size:13px;cursor:pointer">\u21ba Restaurar</button></div>`).join('');
+  const puntSac = sacados('puntual', der.puntual), genSac = sacados('general', der.general), libreSac = sacados('libre', der.libre || []);
   html += H(`\ud83d\udd27 Puntual \u2014 ventana salida\u2192llegada <span style="color:var(--ink-soft)">(${punt.length})</span>`);
   html += punt.length ? punt.map(x => {
     const sel = genSel(mp, x);
     const chips = mpChipsHtml(x, sel);
     return mpCardCompact('puntual', x, 'vac\u00edo de ' + mantHoraSalida(x.hab) + ' a ' + MANT_LLEGADA + ' \u00b7 llega ' + (x.huesped ? esc(x.huesped) : 'cliente'), mp, sel, chips);
-  }).join('') : '<div class="none" style="display:block">Sin ventanas de turnover hoy.</div>';
+  }).join('') : (puntSac ? '' : '<div class="none" style="display:block">Sin ventanas de turnover hoy.</div>');
+  html += puntSac;
 
   const gen = der.general.filter(x => !hid.has('general|'+x.hab) && !manHabsUI.has(x.hab));
   html += H(`\ud83d\udee0\ufe0f Sale hoy <span style="color:var(--ink-soft)">(${gen.length})</span>`);
-  if (!gen.length) html += '<div class="none" style="display:block">Hoy no sale ning\u00fan apto.</div>';
+  if (!gen.length) html += genSac ? '' : '<div class="none" style="display:block">Hoy no sale ning\u00fan apto.</div>';
   else html += gen.map(x => {
     const sel = genSel(mp, x);
     const chips = mpChipsHtml(x, sel);
     return mpCardCompact('general', x, 'vac\u00edo desde las ' + mantHoraSalida(x.hab), mp, sel, chips);
   }).join('');
+  html += genSac;
 
   const libre = (der.libre || []).filter(x => !hid.has('libre|'+x.hab) && !manHabsUI.has(x.hab));
   html += H(`\ud83d\udd35 Ya est\u00e1n vac\u00edos <span style="color:var(--ink-soft)">(${libre.length})</span>`);
-  if (!libre.length) html += '<div class="none" style="display:block">No hay aptos libres hoy.</div>';
+  if (!libre.length && !libreSac) html += '<div class="none" style="display:block">No hay aptos libres hoy.</div>';
   else html += '<div class="mpGrid">' + libre.map(x => {
     const sel = genSel(mp, x);
     const chips = mpChipsHtml(x, sel);
     return mpCardCompact('libre', x, x.llega ? 'hasta las ' + MANT_LLEGADA + ' \u00b7 llega cliente' : 'todo el d\u00eda', mp, sel, chips);
-  }).join('') + '</div>';
+  }).join('') + libreSac + '</div>';
 
   const extras = mp.extras || [];
   const ocupados = der.ocupado || [];
@@ -2099,28 +2117,6 @@ function renderMantParte(){
     );
   }).join('');
 
-  html += renderIncidenciasHistHtml();
-
-  /* aptos ocultados con la ✕ (puntual/general) que hoy siguen teniendo movimiento real:
-     se pueden traer de vuelta acá, uno por uno o todos juntos */
-  const hiddenGenHabs = (mp.hidden||[]).filter(k => k.startsWith('general|')).map(k => k.slice(8))
-    .filter(h => der.general.some(x => x.hab === h));
-  const hiddenPuntHabs = (mp.hidden||[]).filter(k => k.startsWith('puntual|')).map(k => k.slice(8))
-    .filter(h => der.puntual.some(x => x.hab === h));
-  const hiddenLibHabs = (mp.hidden||[]).filter(k => k.startsWith('libre|')).map(k => k.slice(6))
-    .filter(h => (der.libre||[]).some(x => x.hab === h));
-  const hiddenList = [...hiddenPuntHabs.map(h=>({kind:'puntual',hab:h})), ...hiddenGenHabs.map(h=>({kind:'general',hab:h})), ...hiddenLibHabs.map(h=>({kind:'libre',hab:h}))];
-  if (hiddenList.length){
-    html += H(`\ud83d\ude48 Sacados del parte con la \u2715, con movimiento hoy <span style="color:var(--ink-soft)">(${hiddenList.length})</span>`);
-    html += cardWrap(
-      hiddenList.map(({kind,hab}) => `<span style="display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:#faf8f3;border-radius:999px;padding:5px 6px 5px 12px;margin:3px;font-size:13px">` +
-        `<span style="text-decoration:line-through;color:#a8a196">${esc(hab)}</span>` +
-        `<button class="mp-restore" data-kind="${kind}" data-hab="${esc(hab)}" style="border:none;background:transparent;color:#0FA3A3;font-weight:700;cursor:pointer">\u21ba Restaurar</button></span>`
-      ).join('') +
-      (hiddenList.length > 1 ? `<div style="margin-top:8px"><button id="mpRestoreAll" style="border:none;background:transparent;color:#0FA3A3;font-weight:700;cursor:pointer;font-size:13px">\u21ba Restaurar todos</button></div>` : '')
-    );
-  }
-
   box.innerHTML = html;
   box.querySelectorAll('details.mpd').forEach(d => d.addEventListener('toggle', () => { if (d.open) window._mpOpen.add(d.dataset.key); else window._mpOpen.delete(d.dataset.key); }));
 
@@ -2139,18 +2135,13 @@ function renderMantParte(){
     const o=mpState(); o.hidden=o.hidden||[]; o.hidden.push(btn.dataset.kind+'|'+btn.dataset.hab); saveMp(o); rep();
   }));
   box.querySelectorAll('.mp-entrega').forEach(btn => btn.addEventListener('click', () => {
-    const o=mpState(), h=btn.dataset.hab, e=o.entregados||[]; o.entregados = e.includes(h) ? e.filter(x => x !== h) : [...e, h]; saveMp(o); rep();
+    const o=mpState(), h=btn.dataset.hab; if (sacadosHoy.includes(h)) vacDevolver(o, [h]); else o.entregados = [...(o.entregados||[]), h]; saveMp(o); rep();
   }));
   const entregaTodosBtn = document.getElementById('mpEntregaTodos');
-  if (entregaTodosBtn) entregaTodosBtn.addEventListener('click', () => { const o=mpState(); const resto = (o.entregados||[]).filter(h => !ocupanHoy.includes(h)); o.entregados = entregaTodosBtn.dataset.quitar ? [...resto, ...ocupanHoy] : resto; saveMp(o); rep(); });
+  if (entregaTodosBtn) entregaTodosBtn.addEventListener('click', () => { const o=mpState(); if (entregaTodosBtn.dataset.quitar) o.entregados = [...new Set([...(o.entregados||[]), ...ocupanHoy.filter(h => !sacadosHoy.includes(h))])]; else vacDevolver(o, ocupanHoy); saveMp(o); rep(); });
   box.querySelectorAll('.mp-restore').forEach(btn => btn.addEventListener('click', () => {
     const o=mpState(); o.hidden=(o.hidden||[]).filter(k => k !== btn.dataset.kind+'|'+btn.dataset.hab); saveMp(o); rep();
   }));
-  const restoreAllBtn = document.getElementById('mpRestoreAll');
-  if (restoreAllBtn) restoreAllBtn.addEventListener('click', () => {
-    const o=mpState(); const keep = new Set(hiddenList.map(x => x.kind+'|'+x.hab));
-    o.hidden=(o.hidden||[]).filter(k => !keep.has(k)); saveMp(o); rep();
-  });
   box.querySelectorAll('.mpx-del').forEach(btn => btn.addEventListener('click', () => {
     const o=mpState(); o.extras=(o.extras||[]).filter(e=>e.id!==btn.dataset.id); saveMp(o); rep();
   }));
@@ -2166,9 +2157,6 @@ function renderMantParte(){
     logIncidencia(hab, desc);
     rep();
   });
-  const expIncBtn = document.getElementById('btnExportIncidencias');
-  if (expIncBtn) expIncBtn.addEventListener('click', exportIncidenciasExcel);
-
   document.querySelectorAll('.mp-daily-del').forEach(btn => btn.addEventListener('click', () => {
     const list = dailyMantTasks(); list.splice(parseInt(btn.dataset.i), 1);
     saveDailyMantTasks(list); rep();
@@ -5377,7 +5365,7 @@ $('cierreNext').addEventListener('click', () => { cierreISO = toISO(addDays(from
 $('cierreHoy').addEventListener('click',  () => { cierreISO = opToday(); renderCierre(); });
 tabBtns.mant.addEventListener('click', () => { renderMantParte(); showTab('mant'); });
 tabBtns.fondoP.addEventListener('click', () => { renderPeriodPanel(['limpieza'], 'fondoPBody'); showTab('fondoP'); });
-tabBtns.mantP.addEventListener('click', () => { renderPeriodPanel(['mantenimiento','comunes'], 'mantPBody'); showTab('mantP'); });
+tabBtns.mantP.addEventListener('click', () => { renderPeriodPanel(['mantenimiento','comunes'], 'mantPBody'); renderIncHist(); showTab('mantP'); });
 tabBtns.calP.addEventListener('click', () => { renderPeriodCalendarPanel(); showTab('calP'); });
 tabBtns.diario.addEventListener('click', () => { showTab('diario'); diaAbrir(); });
 $('diaPrev').addEventListener('click', () => { diaISO = toISO(addDays(fromISO(diaISO), -1)); diaRender(); });
