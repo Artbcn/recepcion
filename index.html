@@ -444,7 +444,7 @@ tr.has-fondo td{background:#FEFBF5}
 <!-- ===== fin PIN ===== -->
 <header>
  <h1>ART <span class="a1">Lim</span><span class="a2">pieza</span></h1>
- <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28i</span>
+ <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28j</span>
  <div class="date-pick">
  <label for="refDate">Día base</label>
  <input type="date" id="refDate">
@@ -4081,6 +4081,36 @@ async function syncIncidenciasDeDiego(){
   }
   if (cambio) saveIncidenciasLog(nuevo);
 }
+/* lo que Diego marcó hace más de 60 días (hasta 200, lo mismo que mira Revisión de Pisos) y nunca se guardó.
+   Se hace UNA vez por navegador: si después borran una fecha a mano, no vuelve a aparecer.
+   Solo completa: sin fecha o con una anterior; nunca pisa una más nueva ni un texto, ni acá ni en la nube. */
+const MANT_VIEJAS_OK = 'mant-viejas-ok';
+async function mantCompletarViejas(est, antesDe){
+  if (localStorage.getItem(MANT_VIEJAS_OK)) return false;
+  const viejas = {}, desde = toISO(addDays(new Date(), -200)), paso = 1000;
+  for (let i = 0; ; i += paso){
+    const { data, error } = await sb.from('mant_cierre').select('hab,fecha').eq('hecho', true).gte('fecha', desde).lt('fecha', antesDe)
+      .in('kind', ['mp_puntual','mp_general','mp_libre']).order('id').range(i, i + paso - 1);
+    if (error || !data) return false;
+    for (const c of data){
+      const [hab, label] = String(c.hab).split('§'); if (!label || !ALL_HABS.includes(hab)) continue;
+      const id = mantTaskIdFor(label); if (!id) continue;
+      const k = id + '|' + hab; if (!viejas[k] || viejas[k] < c.fecha) viejas[k] = c.fecha;
+    }
+    if (data.length < paso) break;
+  }
+  const { data: nube, error: e2 } = await sb.from('limp_kv').select('v').eq('k', 'art-period-estado').maybeSingle();
+  if (e2 || !nube || !nube.v) return false;
+  const remoto = typeof nube.v === 'string' ? JSON.parse(nube.v) : nube.v;
+  const libre = (v, f) => !v || (ctlIsISO(String(v)) && String(v) < f);
+  let cambio = false;
+  for (const [k, f] of Object.entries(viejas)){
+    const [id, hab] = k.split('|');
+    if (libre(est[id] && est[id][hab], f) && libre(remoto[id] && remoto[id][hab], f)){ est[id] = est[id] || {}; est[id][hab] = f; cambio = true; }
+  }
+  localStorage.setItem(MANT_VIEJAS_OK, toISO(new Date()));
+  return cambio;
+}
 async function syncMantDesdeDiego(){
   if (!sb || _mantSyncRunning) return;
   _mantSyncRunning = true;
@@ -4133,6 +4163,7 @@ async function syncMantDesdeDiego(){
       const [id, hab] = k.split('|');
       if (mantDebeActualizar(id, hab, est[id] && est[id][hab], f)){ est[id] = est[id] || {}; est[id][hab] = f; cambio = true; }
     }
+    try{ if (await mantCompletarViejas(est, desde)) cambio = true; }catch(e){}
     if (cambio) savePeriodEstado(est);
     /* pendientes: asignada y no hecha, sin que la haya hecho después */
     const pend = {};
