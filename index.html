@@ -444,7 +444,7 @@ tr.has-fondo td{background:#FEFBF5}
 <!-- ===== fin PIN ===== -->
 <header>
  <h1>ART <span class="a1">Lim</span><span class="a2">pieza</span></h1>
- <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28h</span>
+ <span style="font-size:11px;color:var(--ink-soft);font-weight:700;align-self:center">build 2026-12-28i</span>
  <div class="date-pick">
  <label for="refDate">Día base</label>
  <input type="date" id="refDate">
@@ -1987,11 +1987,12 @@ function renderMantParte(){
   let vacHtml = `<div style="color:var(--ink-soft);font-size:12.5px">${faltan ? 'Se ven cuando est\u00e9n cargados los tres listados.' : 'Hoy no hay apartamentos vac\u00edos.'}</div>`;
   if (vacTodos.length){
     const todos = ocupanHoy.every(h => sacadosHoy.includes(h));
-    const boton = x => { const off = sacadosHoy.includes(x.hab);
+    /* mismos colores que ve Diego en su app: naranja = se ocupa hoy, verde = no se ocupa */
+    const boton = x => { const off = sacadosHoy.includes(x.hab), [bd, bg, co] = off ? ['#e4dfd4','#f4f1ea','#8a8478'] : x.hasta ? ['#eccb8f','#fdf0d9','#8a5a10'] : ['#bfe3d0','#e3f4ea','#1E6B45'];
       const cuando = x.hasta ? (x.desde ? 'de ' + x.desde + ' a ' + x.hasta : 'hasta las ' + x.hasta) : (x.desde ? 'desde las ' + x.desde : 'todo el d\u00eda');
-      return `<button class="mp-entrega" data-hab="${esc(x.hab)}" style="border:1px solid ${off ? '#e4dfd4' : '#bfe6cd'};background:${off ? '#f4f1ea' : '#e7f5ec'};color:${off ? '#8a8478' : '#128a4a'};border-radius:999px;padding:4px 10px;font-family:inherit;font-size:12.5px;cursor:pointer">${off ? `<s><b>${esc(x.hab)}</b></s> \u00b7 sacado \u21ba` : `<b>${esc(x.hab)}</b> \u00b7 ${cuando}`}</button>`; };
+      return `<button class="mp-entrega" data-hab="${esc(x.hab)}" style="border:1px solid ${bd};background:${bg};color:${co};border-radius:999px;padding:4px 10px;font-family:inherit;font-size:12.5px;cursor:pointer">${off ? `<s><b>${esc(x.hab)}</b></s> \u00b7 sacado \u21ba` : `<b>${esc(x.hab)}</b> \u00b7 ${cuando}`}</button>`; };
     const grupo = (titulo, xs, extra) => xs.length ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-weight:700;font-size:12.5px;margin:8px 0 5px">${titulo} (${xs.length})${extra || ''}</div><div style="display:flex;flex-wrap:wrap;gap:5px">${xs.map(boton).join('')}</div>` : '';
-    vacHtml = `<div style="color:var(--ink-soft);font-size:12px">En verde, los que ve. Toc\u00e1 uno para sac\u00e1rselo o devolv\u00e9rselo; lo que le pediste ah\u00ed lo sigue viendo.</div>` +
+    vacHtml = `<div style="color:var(--ink-soft);font-size:12px">Naranja: se ocupa hoy. Verde: no se ocupa. Gris: Diego no lo ve. Toc\u00e1 uno para sac\u00e1rselo o devolv\u00e9rselo.</div>` +
       grupo('Llega cliente hoy', vacTodos.filter(x => x.hasta), `<button id="mpEntregaTodos" data-quitar="${todos ? '' : '1'}" class="btn" style="padding:4px 10px;font-size:12px">${todos ? '\u21ba Devolverle todos' : 'Sacarle todos'}</button>`) +
       grupo('Sin llegada hoy', vacTodos.filter(x => !x.hasta));
   }
