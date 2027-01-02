@@ -654,7 +654,7 @@ tr.has-fondo td{background:#FEFBF5}
 
  <!-- ============ CIERRE DEL DÍA (lo que marcó la limpieza en su app) ============ -->
  <div class="panel" id="panelCierre">
-   <div class="hint" id="cierreHint">Acá ves lo que el equipo va marcando como hecho, para el día que elijas. Arranca en HOY (lo que están haciendo ahora). Se actualiza sola.</div>
+   <div class="hint" id="cierreHint">Acá ves lo que el equipo va marcando como hecho, para el día que elijas. Arranca en HOY (lo que están haciendo ahora). Se actualiza sola. «Devolver depósito» se ve apenas lo marca la camarera; todo lo demás, cuando lo confirma la encargada.</div>
    <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin:10px 0">
      <button class="btn" id="cierrePrev">‹</button>
      <span id="cierreDayLabel" style="font-weight:800;min-width:180px;text-align:center"></span>
@@ -765,6 +765,10 @@ async function sbCheckRemote(){
   }catch(e){}
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sbCheckRemote(); });
+document.addEventListener('visibilitychange', () => {   /* si la PC estuvo dormida, el Cierre se pone al día al volver */
+  const p = document.getElementById('panelCierre');
+  if (!document.hidden && p && p.classList.contains('on')) renderCierre();
+});
 window.addEventListener('focus', sbCheckRemote);
 window.addEventListener('online', sbCheckRemote);
 setInterval(() => { if (!document.hidden) sbCheckRemote(); }, 60000);
@@ -1490,6 +1494,8 @@ function publishParte(force){
 /* ===== leer lo que la limpieza marcó como hecho y mostrarlo (pestaña Cierre) ===== */
 function opToday(){ const d = new Date(); if (d.getHours() < 5) d.setDate(d.getDate() - 1); return toISO(d); }
 let cierreISO = opToday();
+/* "devolver depósito / fianza": es la única tarea que recepción ve apenas la camarera la marca, sin esperar a la encargada */
+function esDevolverDeposito(desc){ return /devol\w*\b.*\b(deposito|fianza)/.test(String(desc || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()); }
 async function renderCierre(){
   const box = document.getElementById('cierreBody'); if (!box) return;
   const cnt = document.getElementById('cierreCount');
@@ -1523,13 +1529,13 @@ async function renderCierre(){
     { kind:'fondo',   title:'Limpiezas de fondo',   items:(parte && parte.fondos)   || [] },
     { kind:'pextra',  title:'Tareas extra',         items:(parte && parte.pextras)  || [] },
   ];
-  const rowHtml = (hab, done, mid, nota) => {
-    const bg = done ? '#e7f5ec' : '#f4f1ea';
-    const stc = done ? '#128a4a' : '#a08a5a';
+  const rowHtml = (hab, done, mid, nota, okCam) => {
+    const bg = done || okCam ? '#e7f5ec' : '#f4f1ea';
+    const stc = done || okCam ? '#128a4a' : '#a08a5a';
     const notaH = nota ? ` · <i style="color:#7a6a3a">${esc(nota)}</i>` : '';
     return `<div style="display:flex;gap:10px;align-items:baseline;padding:7px 10px;border-radius:8px;margin:4px 0;background:${bg}">`
       + `<b style="min-width:54px">${esc(hab)}</b>`
-      + `<span style="min-width:82px;font-weight:600;color:${stc}">${done?'✓ hecho':'pendiente'}</span>`
+      + `<span style="min-width:82px;font-weight:600;color:${stc}">${done ? '✓ hecho' : okCam ? '✓ OK camarera ' + esc(okCam) : 'pendiente'}</span>`
       + `<span style="color:#555">${esc(mid||'')}${notaH}</span></div>`;
   };
   let html = '', doneN = 0, totN = 0;
@@ -1563,7 +1569,12 @@ async function renderCierre(){
       }
       else if (g.kind === 'pextra') mid = it.desc || '';
       else mid = (it.huesped||'') + (it.hora ? ' · ' + it.hora : '');
-      html += rowHtml(it.hab, done, mid, c && c.nota);
+      let okCam = '';
+      if (g.kind === 'pextra' && !done && c && c.declarado && esDevolverDeposito(it.desc)){
+        const h = c.declarado_at ? new Date(c.declarado_at) : null;
+        okCam = h && !isNaN(h) ? h.toLocaleTimeString('es-ES', { hour:'2-digit', minute:'2-digit' }) : ' ';
+      }
+      html += rowHtml(it.hab, done, mid, c && c.nota, okCam);
     }
   }
   const extras = cierre.filter(c => c.kind === 'extra');
